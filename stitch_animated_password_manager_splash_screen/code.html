@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1.0" name="viewport"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+<!-- STITCH_SVG_START:ANIMATION_10 class="fixed inset-0 w-full h-full" --><div class="fixed inset-0 w-full h-full" id="animated-svg-ANIMATION_10" style="display:block;"><svg height="100%" style="background: transparent;" viewbox="0 0 400 400" width="100%" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<!-- Gradients -->
+<lineargradient id="shieldGrad3" x1="0%" x2="100%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#06b6d4"></stop>
+<stop offset="50%" stop-color="#3b82f6"></stop>
+<stop offset="100%" stop-color="#1d4ed8"></stop>
+</lineargradient>
+<lineargradient id="cardGradDark3" x1="0%" x2="100%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#151b2e"></stop>
+<stop offset="100%" stop-color="#0b0f1a"></stop>
+</lineargradient>
+<lineargradient id="cardGradMid3" x1="0%" x2="100%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#1d4ed8"></stop>
+<stop offset="100%" stop-color="#2563eb"></stop>
+</lineargradient>
+<lineargradient id="cardGradBack3" x1="0%" x2="100%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#3b82f6"></stop>
+<stop offset="100%" stop-color="#0284c7"></stop>
+</lineargradient>
+<lineargradient id="swooshGrad3" x1="0%" x2="100%" y1="100%" y2="0%">
+<stop offset="0%" stop-color="#2563eb"></stop>
+<stop offset="25%" stop-color="#3b82f6"></stop>
+<stop offset="65%" stop-color="#06b6d4"></stop>
+<stop offset="100%" stop-color="#10b981"></stop>
+</lineargradient>
+<lineargradient id="scanBeamGrad3" x1="0%" x2="0%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#06b6d4" stop-opacity="0"></stop>
+<stop offset="50%" stop-color="#22d3ee" stop-opacity="0.85"></stop>
+<stop offset="100%" stop-color="#10b981" stop-opacity="0"></stop>
+</lineargradient>
+<lineargradient id="laserLine3" x1="0%" x2="100%" y1="0%" y2="0%">
+<stop offset="0%" stop-color="#06b6d4" stop-opacity="0"></stop>
+<stop offset="20%" stop-color="#38bdf8" stop-opacity="0.9"></stop>
+<stop offset="50%" stop-color="#ffffff" stop-opacity="1"></stop>
+<stop offset="80%" stop-color="#10b981" stop-opacity="0.9"></stop>
+<stop offset="100%" stop-color="#10b981" stop-opacity="0"></stop>
+</lineargradient>
+<!-- Glowing Filters -->
+<filter height="180%" id="neonCyan3" width="180%" x="-40%" y="-40%">
+<fegaussianblur result="blur" stddeviation="4"></fegaussianblur>
+<fecomposite in="SourceGraphic" in2="blur" operator="over"></fecomposite>
+</filter>
+<filter height="200%" id="superGlow3" width="200%" x="-50%" y="-50%">
+<fegaussianblur in="SourceGraphic" result="blur1" stddeviation="6"></fegaussianblur>
+<fegaussianblur in="SourceGraphic" result="blur2" stddeviation="2"></fegaussianblur>
+<femerge>
+<femergenode in="blur1"></femergenode>
+<femergenode in="blur2"></femergenode>
+<femergenode in="SourceGraphic"></femergenode>
+</femerge>
+</filter>
+</defs>
+<style>
+    /* Keyframes for Encryption Cycle: 5.5s seamless loop */
+    
+    /* 1. Scanner Sweep Line across card */
+    @keyframes scanSweep3 {
+      0%, 18% {
+        transform: translateY(98px);
+        opacity: 0;
+      }
+      23% {
+        opacity: 1;
+        transform: translateY(112px);
+      }
+      52% {
+        opacity: 1;
+        transform: translateY(262px);
+      }
+      58%, 100% {
+        opacity: 0;
+        transform: translateY(275px);
+      }
+    }
+
+    /* 2. Plaintext Password Dots & Bars (Fade & dissolve during encryption) */
+    @keyframes plainDotsFade3 {
+      0%, 22% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      32% {
+        opacity: 0;
+        transform: scale(0.3) translateY(-3px);
+      }
+      84% {
+        opacity: 0;
+        transform: scale(0.3);
+      }
+      92%, 100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    /* 3. Cryptographic Ciphertext & Scrambled Matrix Hash */
+    @keyframes cipherScramble3 {
+      0%, 25% {
+        opacity: 0;
+        transform: translateY(5px);
+      }
+      34% {
+        opacity: 1;
+        transform: translateY(0);
+        filter: drop-shadow(0 0 5px #06b6d4);
+      }
+      70% {
+        opacity: 0.95;
+      }
+      82% {
+        opacity: 0;
+        transform: translateY(-3px);
+      }
+      100% {
+        opacity: 0;
+      }
+    }
+
+    /* 4. Rounded Card Border Laser Pulse */
+    @keyframes cardContourPulse3 {
+      0%, 28% {
+        stroke-dashoffset: 680;
+        opacity: 0;
+      }
+      35% {
+        opacity: 1;
+      }
+      48%, 74% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+        stroke: #22d3ee;
+        filter: drop-shadow(0 0 8px #06b6d4);
+      }
+      84%, 100% {
+        stroke-dashoffset: -680;
+        opacity: 0;
+      }
+    }
+
+    /* 5. Sleek Floating Padlock Icon Snap & Pulse */
+    @keyframes lockShackle3 {
+      0%, 30% {
+        transform: translateY(-8px);
+        opacity: 0;
+      }
+      38% {
+        opacity: 0.8;
+        transform: translateY(-6px);
+      }
+      44%, 78% {
+        opacity: 1;
+        transform: translateY(0px);
+      }
+      85%, 100% {
+        opacity: 0;
+        transform: translateY(-8px);
+      }
+    }
+
+    @keyframes lockBodyGlow3 {
+      0%, 32% {
+        opacity: 0;
+        transform: scale(0.65);
+      }
+      43% {
+        opacity: 1;
+        transform: scale(1.12);
+      }
+      48%, 76% {
+        opacity: 1;
+        transform: scale(1);
+      }
+      83%, 100% {
+        opacity: 0;
+        transform: scale(0.65);
+      }
+    }
+
+    /* 6. Orbital Rings (Circular security arcs around logo) */
+    @keyframes radarSpin3 {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes radarSpinRev3 {
+      from { transform: rotate(360deg); }
+      to { transform: rotate(0deg); }
+    }
+
+    /* 7. Gentle Floating Card Float */
+    @keyframes cardFloat3 {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-5px); }
+    }
+
+    /* 8. Kinetic Autofill Arrow Velocity */
+    @keyframes arrowFlow3 {
+      0%, 32% { transform: translateX(0px); opacity: 0.8; }
+      46%, 66% { transform: translateX(9px); opacity: 1; filter: drop-shadow(0 0 10px #10b981); }
+      76%, 100% { transform: translateX(0px); opacity: 0.8; }
+    }
+
+    .radar-outer-ring {
+      transform-origin: 200px 200px;
+      animation: radarSpin3 22s linear infinite;
+    }
+    .radar-inner-ring {
+      transform-origin: 200px 200px;
+      animation: radarSpinRev3 14s linear infinite;
+    }
+    .scanner-beam-line {
+      animation: scanSweep3 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .plain-text-layer {
+      animation: plainDotsFade3 5.5s ease-in-out infinite;
+    }
+    .cipher-text-layer {
+      animation: cipherScramble3 5.5s ease-in-out infinite;
+    }
+    .contour-neon-stroke {
+      stroke-dasharray: 680;
+      animation: cardContourPulse3 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .lock-shackle-item {
+      transform-origin: 200px 172px;
+      animation: lockShackle3 5.5s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+    }
+    .lock-body-item {
+      transform-origin: 200px 190px;
+      animation: lockBodyGlow3 5.5s ease-in-out infinite;
+    }
+    .logo-cards-assembly {
+      transform-origin: 200px 200px;
+      animation: cardFloat3 5.5s ease-in-out infinite;
+    }
+    .arrow-kinetic-thrust {
+      transform-origin: 290px 250px;
+      animation: arrowFlow3 5.5s ease-in-out infinite;
+    }
+  </style>
+<!-- AMBIENT CIRCULAR SECURITY RADAR -->
+<g class="radar-outer-ring" opacity="0.38">
+<circle cx="200" cy="200" fill="none" r="185" stroke="#06b6d4" stroke-dasharray="8 26 3 14" stroke-width="1.2"></circle>
+<circle cx="200" cy="200" fill="none" r="166" stroke="#3b82f6" stroke-dasharray="5 12" stroke-width="1"></circle>
+<circle cx="200" cy="15" fill="#06b6d4" filter="url(#neonCyan3)" r="3"></circle>
+<circle cx="385" cy="200" fill="#10b981" r="2.5"></circle>
+</g>
+<g class="radar-inner-ring" opacity="0.42">
+<circle cx="200" cy="200" fill="none" r="148" stroke="#10b981" stroke-dasharray="16 36 6 16" stroke-width="1.2"></circle>
+<circle cx="200" cy="200" fill="none" r="130" stroke="#6366f1" stroke-dasharray="4 10" stroke-width="0.8"></circle>
+</g>
+<!-- MAIN LOGO CARDS & CREDENTIAL BODY -->
+<g class="logo-cards-assembly">
+<!-- Back Card Layer (Shifted Azure Card) -->
+<rect fill="url(#cardGradBack3)" height="152" opacity="0.85" rx="36" transform="rotate(-6 194 162)" width="168" x="110" y="86"></rect>
+<!-- Mid Card Layer (Shifted Blue Card) -->
+<rect fill="url(#cardGradMid3)" height="154" opacity="0.9" rx="36" transform="rotate(-3 199 175)" width="170" x="114" y="98"></rect>
+<!-- Primary Front Vault Card (Deep Obsidian Slate) -->
+<rect fill="url(#cardGradDark3)" height="162" rx="36" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1.5" width="178" x="118" y="108"></rect>
+<!-- Organic Neon Vault Border Pulse (Matches the exact rounded silhouette of the card) -->
+<rect class="contour-neon-stroke" fill="none" height="162" rx="36" stroke="#22d3ee" stroke-width="2.5" width="178" x="118" y="108"></rect>
+<!-- Sleek Tech Corner Notches on Front Card -->
+<path d="M 134 124 L 144 124 M 134 124 L 134 134" opacity="0.75" stroke="#06b6d4" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 280 124 L 270 124 M 280 124 L 280 134" opacity="0.75" stroke="#06b6d4" stroke-linecap="round" stroke-width="2"></path>
+<!-- ============================================== -->
+<!-- PLAINTEXT STATE: User password dots & lines     -->
+<!-- ============================================== -->
+<g class="plain-text-layer">
+<!-- 5 Password Dots representing clear raw input -->
+<circle cx="146" cy="154" fill="#ffffff" filter="url(#neonCyan3)" r="7.5"></circle>
+<circle cx="170" cy="154" fill="#ffffff" filter="url(#neonCyan3)" r="7.5"></circle>
+<circle cx="194" cy="154" fill="#ffffff" filter="url(#neonCyan3)" r="7.5"></circle>
+<circle cx="218" cy="154" fill="#ffffff" filter="url(#neonCyan3)" r="7.5"></circle>
+<circle cx="242" cy="154" fill="#ffffff" filter="url(#neonCyan3)" r="7.5"></circle>
+<!-- Input Field Mock Lines -->
+<rect fill="#64748b" height="10" opacity="0.8" rx="5" width="76" x="142" y="178"></rect>
+<rect fill="#64748b" height="10" opacity="0.5" rx="5" width="52" x="142" y="198"></rect>
+</g>
+<!-- ============================================== -->
+<!-- ENCRYPTED / CIPHERTEXT STATE (Real Cryptography)-->
+<!-- ============================================== -->
+<g class="cipher-text-layer">
+<!-- Cryptographic Hash & AES Algorithm Preview -->
+<text fill="#22d3ee" font-family="'Space Grotesk', monospace, sans-serif" font-size="12" font-weight="700" letter-spacing="1.5" x="142" y="152">
+        0x7F<tspan fill="#a78bfa">9E</tspan>4A<tspan fill="#34d399">#</tspan>
+</text>
+<text fill="#38bdf8" font-family="'Space Grotesk', monospace, sans-serif" font-size="10.5" font-weight="600" letter-spacing="2" opacity="0.9" x="142" y="170">
+        AES•256•GCM
+      </text>
+<!-- Matrix Encrypted Hash Segments -->
+<rect fill="#06b6d4" height="8" opacity="0.9" rx="4" width="22" x="142" y="184"></rect>
+<rect fill="#3b82f6" height="8" opacity="0.8" rx="4" width="34" x="168" y="184"></rect>
+<rect fill="#10b981" height="8" opacity="0.9" rx="4" width="16" x="206" y="184"></rect>
+<rect fill="#818cf8" height="7" opacity="0.75" rx="3.5" width="46" x="142" y="198"></rect>
+<rect fill="#22d3ee" height="7" opacity="0.85" rx="3.5" width="28" x="192" y="198"></rect>
+<!-- Micro Verified Zero-Knowledge Pill inside card -->
+<g transform="translate(230, 180)">
+<rect fill="rgba(6, 182, 212, 0.15)" height="18" rx="9" stroke="#06b6d4" stroke-width="1" width="36" x="0" y="0"></rect>
+<!-- Keyhole icon inside badge -->
+<circle cx="12" cy="9" fill="#38bdf8" r="3"></circle>
+<rect fill="#38bdf8" height="4" width="2" x="11" y="9"></rect>
+<path d="M 19 9 L 23 12 L 28 6" fill="none" stroke="#10b981" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</g>
+</g>
+<!-- Flowing Brand Swoosh / Security Ribbon (Seamless Curve) -->
+<path d="M 118 182 C 106 238 142 284 202 284 C 244 284 276 264 294 230 C 312 195 314 156 288 142 C 262 128 240 152 218 188 C 198 218 178 256 154 262 C 134 268 120 248 118 218 Z" fill="url(#swooshGrad3)"></path>
+<!-- Kinetic Arrow Head & Speed Streaks -->
+<g class="arrow-kinetic-thrust">
+<rect fill="#06b6d4" height="8" opacity="0.75" rx="4" width="32" x="240" y="234"></rect>
+<rect fill="#10b981" height="8" opacity="0.8" rx="4" width="42" x="230" y="256"></rect>
+<!-- Arrow Head -->
+<path d="M 268 246 L 302 246 L 302 236 L 328 251 L 302 266 L 302 256 L 268 256 Z" fill="url(#swooshGrad3)" filter="url(#neonCyan3)"></path>
+</g>
+<!-- ============================================== -->
+<!-- ACTIVE ENCRYPTION SCANNER BEAM                 -->
+<!-- ============================================== -->
+<g class="scanner-beam-line">
+<!-- Glow gradient swath across card width -->
+<rect fill="url(#scanBeamGrad3)" height="28" width="194" x="110" y="-14"></rect>
+<!-- Precision laser centerline -->
+<line filter="url(#superGlow3)" stroke="url(#laserLine3)" stroke-width="3" x1="106" x2="308" y1="0" y2="0"></line>
+<!-- Optical nodes on edges -->
+<circle cx="114" cy="0" fill="#ffffff" filter="url(#neonCyan3)" r="3.5"></circle>
+<circle cx="300" cy="0" fill="#ffffff" filter="url(#neonCyan3)" r="3.5"></circle>
+</g>
+</g>
+<!-- ============================================== -->
+<!-- INTEGRATED VAULT PADLOCK (NO ENCIRCLING RING)  -->
+<!-- ============================================== -->
+<g id="central-vault-lock" transform="translate(0, 0)">
+<!-- Shackle (Snaps down smoothly when encrypted) -->
+<path class="lock-shackle-item" d="M 187 176 L 187 158 C 187 150 213 150 213 158 L 213 176" fill="none" filter="url(#superGlow3)" stroke="#22d3ee" stroke-linecap="round" stroke-width="5.5"></path>
+<!-- Lock Body (Modern Clean Pill Vault Case) -->
+<g class="lock-body-item">
+<!-- Smooth Pill/Vault Lock Case -->
+<rect fill="url(#shieldGrad3)" filter="url(#superGlow3)" height="34" rx="10" stroke="#67e8f9" stroke-width="2" width="44" x="178" y="172"></rect>
+<!-- Keyhole / Security Chip Slot -->
+<circle cx="200" cy="186" fill="#070a12" r="3.5"></circle>
+<path d="M 198.5 187 L 201.5 187 L 203 197 L 197 197 Z" fill="#070a12"></path>
+<!-- Core Neon Sparkle -->
+<circle cx="200" cy="186" fill="#38bdf8" r="1.5"></circle>
+</g>
+</g>
+<!-- Ambient Encrypted Particles / Digital Floaters -->
+<circle cx="288" cy="118" fill="#38bdf8" filter="url(#neonCyan3)" r="2.5">
+<animate attributename="opacity" dur="2.2s" repeatcount="indefinite" values="0.1;1;0.1"></animate>
+<animate attributename="transform" dur="2.2s" repeatcount="indefinite" type="translate" values="0,0; 3,-4; 0,0"></animate>
+</circle>
+<circle cx="112" cy="270" fill="#10b981" filter="url(#neonCyan3)" r="2">
+<animate attributename="opacity" dur="3s" repeatcount="indefinite" values="0.8;0.2;0.8"></animate>
+<animate attributename="transform" dur="3s" repeatcount="indefinite" type="translate" values="0,0; -2,5; 0,0"></animate>
+</circle>
+<circle cx="200" cy="74" fill="#06b6d4" filter="url(#neonCyan3)" r="2.5">
+<animate attributename="opacity" dur="1.8s" repeatcount="indefinite" values="0.2;0.9;0.2"></animate>
+</circle>
+</svg></div><!-- STITCH_SVG_END:ANIMATION_10 -->
+</body></html>

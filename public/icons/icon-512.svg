@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="shieldGrad512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="50%" stop-color="#8b5cf6" />
+      <stop offset="100%" stop-color="#a855f7" />
+    </linearGradient>
+    <linearGradient id="lockGrad512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0e7ff" />
+    </linearGradient>
+    <filter id="glow512" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#818cf8" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="#0c0b1a" />
+  <path d="M 256 64 C 368 64 416 112 416 224 C 416 360 304 424 256 448 C 208 424 96 360 96 224 C 96 112 144 64 256 64 Z" fill="url(#shieldGrad512)" filter="url(#glow512)" />
+  <path d="M 256 88 C 348 88 388 128 388 224 C 388 340 292 398 256 420 C 220 398 124 340 124 224 C 124 128 164 88 256 88 Z" fill="#141328" fill-opacity="0.85" />
+  <path d="M 208 230 L 208 190 C 208 163.5 229.5 142 256 142 C 282.5 142 304 163.5 304 190 L 304 230" fill="none" stroke="url(#lockGrad512)" stroke-width="24" stroke-linecap="round" />
+  <rect x="184" y="224" width="144" height="116" rx="28" fill="url(#shieldGrad512)" />
+  <circle cx="256" cy="272" r="14" fill="#0c0b1a" />
+  <path d="M 256 284 L 256 308" stroke="#0c0b1a" stroke-width="8" stroke-linecap="round" />
+</svg>

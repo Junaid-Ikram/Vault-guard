@@ -1,0 +1,491 @@
+/* ==========================================================================
+   VaultGuard Animated Splash Screen Styles (splash.css)
+   Features the full 5.5s Animated SVG Encryption Cycle.
+   Dynamically adapts to any active theme (Light, Dark, Rose, Ocean, etc.)
+   ========================================================================== */
+
+/* ── Theme Variable Palettes for Splash Screen ── */
+:root,
+[data-theme="dark"] {
+  --splash-bg: var(--bg-base, #06060f);
+  --splash-card-front-0: #151b2e;
+  --splash-card-front-1: #0b0f1a;
+  --splash-card-stroke: rgba(56, 189, 248, 0.35);
+  --splash-dot-fill: #ffffff;
+  --splash-cipher-fill: #22d3ee;
+  --splash-cipher-sub: #38bdf8;
+  --splash-neon-contour: #22d3ee;
+  --splash-shackle: #22d3ee;
+  --splash-lock-stroke: #67e8f9;
+  --splash-keyhole: #070a12;
+  --splash-radar-1: #06b6d4;
+  --splash-radar-2: #3b82f6;
+  --splash-radar-accent: #6366f1;
+  --splash-radar-opacity: 0.4;
+  --splash-glow-1: rgba(6, 182, 212, 0.22);
+  --splash-glow-2: rgba(59, 130, 246, 0.12);
+  --splash-title-gradient: linear-gradient(135deg, #ffffff 0%, #38bdf8 55%, #34d399 100%);
+  --splash-badge-bg: rgba(6, 182, 212, 0.1);
+  --splash-badge-border: rgba(6, 182, 212, 0.28);
+  --splash-badge-color: #22d3ee;
+  --splash-badge-dot: #22d3ee;
+  --splash-progress-track: rgba(255, 255, 255, 0.1);
+  --splash-progress-bar: linear-gradient(90deg, transparent, #06b6d4, #10b981, transparent);
+}
+
+[data-theme="light"] {
+  --splash-bg: #f8fafc;
+  --splash-card-front-0: #ffffff;
+  --splash-card-front-1: #f1f5f9;
+  --splash-card-stroke: rgba(79, 70, 229, 0.25);
+  --splash-dot-fill: #334155;
+  --splash-cipher-fill: #4338ca;
+  --splash-cipher-sub: #2563eb;
+  --splash-neon-contour: #4f46e5;
+  --splash-shackle: #4f46e5;
+  --splash-lock-stroke: #818cf8;
+  --splash-keyhole: #0f172a;
+  --splash-radar-1: #4f46e5;
+  --splash-radar-2: #0284c7;
+  --splash-radar-accent: #7c3aed;
+  --splash-radar-opacity: 0.55;
+  --splash-glow-1: rgba(79, 70, 229, 0.14);
+  --splash-glow-2: rgba(6, 182, 212, 0.08);
+  --splash-title-gradient: linear-gradient(135deg, #0f172a 0%, #4338ca 55%, #0284c7 100%);
+  --splash-badge-bg: rgba(79, 70, 229, 0.08);
+  --splash-badge-border: rgba(79, 70, 229, 0.22);
+  --splash-badge-color: #4338ca;
+  --splash-badge-dot: #4f46e5;
+  --splash-progress-track: rgba(0, 0, 0, 0.08);
+  --splash-progress-bar: linear-gradient(90deg, transparent, #4f46e5, #06b6d4, transparent);
+}
+
+[data-theme="rose"] {
+  --splash-bg: #fffbfa;
+  --splash-card-front-0: #ffffff;
+  --splash-card-front-1: #fef2ee;
+  --splash-card-stroke: rgba(225, 29, 72, 0.25);
+  --splash-dot-fill: #4c1d1a;
+  --splash-cipher-fill: #be123c;
+  --splash-cipher-sub: #e11d48;
+  --splash-neon-contour: #e11d48;
+  --splash-shackle: #e11d48;
+  --splash-lock-stroke: #f472b6;
+  --splash-keyhole: #2c1a16;
+  --splash-radar-1: #e11d48;
+  --splash-radar-2: #f472b6;
+  --splash-radar-accent: #c084fc;
+  --splash-radar-opacity: 0.55;
+  --splash-glow-1: rgba(225, 29, 72, 0.14);
+  --splash-glow-2: rgba(244, 114, 182, 0.08);
+  --splash-title-gradient: linear-gradient(135deg, #2c1a16 0%, #e11d48 60%, #c084fc 100%);
+  --splash-badge-bg: rgba(225, 29, 72, 0.08);
+  --splash-badge-border: rgba(225, 29, 72, 0.22);
+  --splash-badge-color: #be123c;
+  --splash-badge-dot: #e11d48;
+  --splash-progress-track: rgba(0, 0, 0, 0.08);
+  --splash-progress-bar: linear-gradient(90deg, transparent, #e11d48, #c084fc, transparent);
+}
+
+[data-theme="ocean"] {
+  --splash-bg: #0a1a28;
+  --splash-card-front-0: #102535;
+  --splash-card-front-1: #04101a;
+  --splash-card-stroke: rgba(45, 212, 191, 0.35);
+  --splash-neon-contour: #2dd4bf;
+  --splash-shackle: #2dd4bf;
+  --splash-glow-1: rgba(45, 212, 191, 0.24);
+  --splash-glow-2: rgba(34, 211, 238, 0.12);
+  --splash-title-gradient: linear-gradient(135deg, #e2eef5 0%, #2dd4bf 55%, #22d3ee 100%);
+  --splash-badge-bg: rgba(45, 212, 191, 0.1);
+  --splash-badge-border: rgba(45, 212, 191, 0.28);
+  --splash-badge-color: #2dd4bf;
+  --splash-badge-dot: #2dd4bf;
+}
+
+[data-theme="cyberpunk"] {
+  --splash-bg: #120020;
+  --splash-card-front-0: #1a0830;
+  --splash-card-front-1: #0a0012;
+  --splash-card-stroke: rgba(0, 255, 136, 0.4);
+  --splash-neon-contour: #00ff88;
+  --splash-shackle: #00ff88;
+  --splash-glow-1: rgba(0, 255, 136, 0.22);
+  --splash-glow-2: rgba(255, 45, 149, 0.12);
+  --splash-title-gradient: linear-gradient(135deg, #00ff88 0%, #00ccff 55%, #ff2d95 100%);
+  --splash-badge-bg: rgba(0, 255, 136, 0.1);
+  --splash-badge-border: rgba(0, 255, 136, 0.3);
+  --splash-badge-color: #00ff88;
+  --splash-badge-dot: #00ff88;
+}
+
+[data-theme="midnight"] {
+  --splash-bg: #0a1628;
+  --splash-card-front-0: #111d35;
+  --splash-card-front-1: #020817;
+  --splash-card-stroke: rgba(96, 165, 250, 0.35);
+  --splash-glow-1: rgba(59, 130, 246, 0.24);
+}
+
+[data-theme="amoled"] {
+  --splash-bg: #000000;
+  --splash-card-front-0: #0e0e0e;
+  --splash-card-front-1: #000000;
+  --splash-glow-1: rgba(129, 140, 248, 0.2);
+}
+
+/* ── Screen Layout & Dimensions ── */
+.vaultguard-splash-screen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 9999999;
+  background-color: var(--splash-bg, #06060f);
+  color: var(--text-primary, #f1f0f7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 1;
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+              filter 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  box-sizing: border-box;
+}
+
+.vaultguard-splash-screen.splash-dismissing {
+  opacity: 0;
+  transform: scale(1.04);
+  filter: blur(4px);
+  pointer-events: none;
+}
+
+/* Ambient Radial Glow */
+.splash-ambient-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(500px, 95vw);
+  height: min(500px, 95vw);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(circle, var(--splash-glow-1) 0%, var(--splash-glow-2) 42%, transparent 70%);
+  animation: splashAmbientPulse 4s ease-in-out infinite alternate;
+}
+
+@keyframes splashAmbientPulse {
+  0% { transform: translate(-50%, -50%) scale(0.92); opacity: 0.7; }
+  100% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
+}
+
+.splash-inner-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 440px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.splash-svg-container {
+  width: min(290px, 76vw);
+  height: min(290px, 76vw);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.splash-svg-container svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ── Typography & Badges ── */
+.splash-brand-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-top: 6px;
+  animation: splashFadeIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.splash-title {
+  font-family: var(--font-family-heading, 'Outfit', 'Inter', -apple-system, sans-serif);
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: var(--splash-title-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 14px rgba(56, 189, 248, 0.25));
+  margin: 0 0 8px 0;
+  line-height: 1.2;
+}
+
+.splash-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  background: var(--splash-badge-bg);
+  border: 1px solid var(--splash-badge-border);
+  border-radius: 9999px;
+  box-shadow: 0 0 14px rgba(6, 182, 212, 0.12);
+  margin-bottom: 20px;
+}
+
+.splash-badge-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--splash-badge-dot);
+  box-shadow: 0 0 8px var(--splash-badge-dot);
+  animation: splashPulseDot 1.6s infinite ease-in-out;
+}
+
+.splash-badge-text {
+  font-family: var(--font-family-base, 'Inter', -apple-system, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--splash-badge-color);
+  text-transform: uppercase;
+}
+
+.splash-progress-track {
+  width: 140px;
+  height: 3px;
+  background: var(--splash-progress-track);
+  border-radius: 9999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.splash-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--splash-progress-bar);
+  animation: splashScanProgress 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes splashFadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes splashPulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.65); }
+}
+
+@keyframes splashScanProgress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+/* ==========================================================================
+   Keyframes for SVG Encryption Cycle: 5.5s seamless loop
+   ========================================================================== */
+
+/* 1. Scanner Sweep Line across card */
+@keyframes scanSweep3 {
+  0%, 18% {
+    transform: translateY(98px);
+    opacity: 0;
+  }
+  23% {
+    opacity: 1;
+    transform: translateY(112px);
+  }
+  52% {
+    opacity: 1;
+    transform: translateY(262px);
+  }
+  58%, 100% {
+    opacity: 0;
+    transform: translateY(275px);
+  }
+}
+
+/* 2. Plaintext Password Dots & Bars (Fade & dissolve during encryption) */
+@keyframes plainDotsFade3 {
+  0%, 22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  32% {
+    opacity: 0;
+    transform: scale(0.3) translateY(-3px);
+  }
+  84% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  92%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 3. Cryptographic Ciphertext & Scrambled Matrix Hash */
+@keyframes cipherScramble3 {
+  0%, 25% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  34% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: drop-shadow(0 0 5px var(--splash-cipher-fill, #06b6d4));
+  }
+  70% {
+    opacity: 0.95;
+  }
+  82% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 4. Rounded Card Border Laser Pulse */
+@keyframes cardContourPulse3 {
+  0%, 28% {
+    stroke-dashoffset: 680;
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  48%, 74% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+    stroke: var(--splash-neon-contour, #22d3ee);
+    filter: drop-shadow(0 0 8px var(--splash-neon-contour, #06b6d4));
+  }
+  84%, 100% {
+    stroke-dashoffset: -680;
+    opacity: 0;
+  }
+}
+
+/* 5. Sleek Floating Padlock Icon Snap & Pulse */
+@keyframes lockShackle3 {
+  0%, 30% {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+  38% {
+    opacity: 0.8;
+    transform: translateY(-6px);
+  }
+  44%, 78% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+  85%, 100% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes lockBodyGlow3 {
+  0%, 32% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  43% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  48%, 76% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  83%, 100% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+}
+
+/* 6. Orbital Rings (Circular security arcs around logo) */
+@keyframes radarSpin3 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes radarSpinRev3 {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+/* 7. Gentle Floating Card Float */
+@keyframes cardFloat3 {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+/* 8. Kinetic Autofill Arrow Velocity */
+@keyframes arrowFlow3 {
+  0%, 32% { transform: translateX(0px); opacity: 0.8; }
+  46%, 66% { transform: translateX(9px); opacity: 1; filter: drop-shadow(0 0 10px #10b981); }
+  76%, 100% { transform: translateX(0px); opacity: 0.8; }
+}
+
+.radar-outer-ring {
+  transform-origin: 200px 200px;
+  animation: radarSpin3 22s linear infinite;
+}
+.radar-inner-ring {
+  transform-origin: 200px 200px;
+  animation: radarSpinRev3 14s linear infinite;
+}
+.scanner-beam-line {
+  animation: scanSweep3 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.plain-text-layer {
+  animation: plainDotsFade3 5.5s ease-in-out infinite;
+}
+.cipher-text-layer {
+  animation: cipherScramble3 5.5s ease-in-out infinite;
+}
+.contour-neon-stroke {
+  stroke-dasharray: 680;
+  animation: cardContourPulse3 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.lock-shackle-item {
+  transform-origin: 200px 172px;
+  animation: lockShackle3 5.5s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+.lock-body-item {
+  transform-origin: 200px 190px;
+  animation: lockBodyGlow3 5.5s ease-in-out infinite;
+}
+.logo-cards-assembly {
+  transform-origin: 200px 200px;
+  animation: cardFloat3 5.5s ease-in-out infinite;
+}
+.arrow-kinetic-thrust {
+  transform-origin: 290px 250px;
+  animation: arrowFlow3 5.5s ease-in-out infinite;
+}
