@@ -174,3 +174,29 @@ export async function regenerateRecoveryKey(vek) {
     newEncryptedVEK_recovery,
   };
 }
+
+/**
+ * Checks whether two CryptoKey instances hold identical raw 256-bit key material.
+ * Prevents false inequality caused by Web Crypto generating distinct DOM object wrappers.
+ * 
+ * @param {CryptoKey} key1 
+ * @param {CryptoKey} key2 
+ * @returns {Promise<boolean>}
+ */
+export async function areKeysEqual(key1, key2) {
+  if (!key1 || !key2) return false;
+  if (key1 === key2) return true;
+  try {
+    const raw1 = new Uint8Array(await crypto.subtle.exportKey('raw', key1));
+    const raw2 = new Uint8Array(await crypto.subtle.exportKey('raw', key2));
+    if (raw1.length !== raw2.length) return false;
+    let diff = 0;
+    for (let i = 0; i < raw1.length; i++) {
+      diff |= raw1[i] ^ raw2[i];
+    }
+    return diff === 0;
+  } catch (e) {
+    return false;
+  }
+}
+

@@ -1,6 +1,6 @@
 {
-  "name": "VaultGuard",
-  "short_name": "VaultGuard",
+  "name": "VaultGuard-Password Manager",
+  "short_name": "VaultGuard-Password Manager",
   "description": "A zero-knowledge, offline-first password manager. Store passwords, cards, notes, and identities securely on your device.",
   "start_url": "/",
   "display": "standalone",

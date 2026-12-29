@@ -211,6 +211,7 @@ async function runTests() {
   await wipeAllVaultData();
   const importResult = await importVaultBackup(backupJson, 'BackupExportPassword999!', 'keep_both');
   assert(importResult.importedCount === 1, 'Imported 1 entry successfully');
+  assert((await isVaultCreated()) === true, 'Restored vault_meta saved under canonical master key');
 
   const restoredEntries = await getAllEntries();
   assert(restoredEntries.length === 1, 'Restored database contains 1 entry');
@@ -315,13 +316,33 @@ async function runTests() {
   });
   updateIndexEntry(userEntryId, 'login', 'cat-personal', false, userPayload);
 
+  // Also create a legitimate user entry using a product name that used to collide with demo titles
+  const realWorkspaceId = crypto.randomUUID();
+  const realWorkspacePayload = {
+    title: 'Google Workspace',
+    username: 'founder@myrealcompany.com',
+    password: 'RealWorkspacePassword123!',
+    url: 'https://admin.google.com',
+  };
+  const encWorkspace = await encryptEntry(realWorkspacePayload, activeVek, realWorkspaceId, 'login');
+  await saveEntry({
+    id: realWorkspaceId,
+    type: 'login',
+    iv: encWorkspace.iv,
+    ciphertext: encWorkspace.ciphertext,
+    category: 'cat-work',
+    isFavorite: false,
+  });
+  updateIndexEntry(realWorkspaceId, 'login', 'cat-work', false, realWorkspacePayload);
+
   // Run purgeDemoEntries
   const purgedCount = await purgeDemoEntries(activeVek);
-  assert(purgedCount === 1, 'Purged exactly 1 demo entry');
+  assert(purgedCount === 1, 'Purged only the demo fixture entry');
 
   const remainingEntries = await getAllEntries();
   assert(!remainingEntries.some((e) => e.id === demoEntryId), 'Demo entry deleted from database');
   assert(remainingEntries.some((e) => e.id === userEntryId), 'User real entry kept in database');
+  assert(remainingEntries.some((e) => e.id === realWorkspaceId), 'Real Google Workspace entry preserved untouched');
 
   const figmaSearchResults = queryIndex({ query: 'Figma' });
   assert(figmaSearchResults.length === 0, 'Demo entry removed from search index');

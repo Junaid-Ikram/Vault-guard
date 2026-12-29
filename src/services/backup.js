@@ -46,7 +46,7 @@ import { syncAllVaultCredentialsToNative } from './autofill.js';
 
 export const BACKUP_FORMAT = 'vaultguard-backup';
 export const CURRENT_FORMAT_VERSION = 1;
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.3.0';
 
 /**
  * Safely converts any buffer type (ArrayBuffer, Uint8Array, number array, or string) to Base64.
@@ -342,6 +342,9 @@ export async function importVaultBackup(backupJsonString, backupPassword, confli
       isFavorite,
       createdAt,
       updatedAt,
+      syncVersion: 1,
+      isDeleted: false,
+      deletedAt: null,
     });
     importedCount++;
   }
@@ -354,11 +357,12 @@ export async function importVaultBackup(backupJsonString, backupPassword, confli
   }
 
   await runTransaction(storeNames, 'readwrite', async (stores) => {
-    // Restore vault meta if restoring onto fresh vault
+    // Restore vault meta under canonical 'master' key if restoring onto fresh vault
     if (shouldRestoreMeta && stores[STORES.VAULT_META]) {
       const v = decryptedPayload.vault;
       stores[STORES.VAULT_META].put({
-        id: 'vault_meta',
+        ...(existingMeta || {}),
+        id: 'master',
         vaultFormatVersion: v.vaultFormatVersion || 1,
         cryptoVersion: v.cryptoVersion || 1,
         salt: safeBase64ToArrayBuffer(v.salt),
@@ -366,7 +370,7 @@ export async function importVaultBackup(backupJsonString, backupPassword, confli
         recoverySalt: safeBase64ToArrayBuffer(v.recoverySalt),
         encryptedVEK_recovery: safeBase64ToArrayBuffer(v.encryptedVEK_recovery),
         createdAt: v.createdAt || Date.now(),
-        settings: v.settings || {},
+        settings: v.settings || existingMeta?.settings || {},
         failedAttempts: 0,
         lastFailedAt: 0,
       });
@@ -385,7 +389,7 @@ export async function importVaultBackup(backupJsonString, backupPassword, confli
     }
   });
 
-  // 6. Post-import synchronization: Rebuild search index & sync AutoFill if unlocked
+  // 6. Post-import synchronization: Rebuild search index, sync AutoFill & push to Cloud Sync if linked
   if (activeVek) {
     try {
       const allEntries = await getAllEntries();
@@ -394,6 +398,15 @@ export async function importVaultBackup(backupJsonString, backupPassword, confli
     } catch (e) {
       // Non-fatal background sync
     }
+  }
+
+  if (existingMeta?.cloudLinked && importedCount > 0) {
+    try {
+      const { queueAllLocalEntriesForSync } = await import('./device-trust.js');
+      const { syncNow } = await import('./sync-engine.js');
+      await queueAllLocalEntriesForSync();
+      syncNow().catch(() => {});
+    } catch (e) {}
   }
 
   return {
@@ -461,6 +474,58 @@ export async function downloadBackupFile(backupJsonContent) {
     return { success: true, filename };
   } else {
     // Node / headless test environment
+    return { success: true, filename };
+  }
+}
+
+/**
+ * Downloads or natively shares a text file (such as a recovery key) on Android or web.
+ * On Android, writes to cache and opens system share/save dialog so user can save to Files, Drive, etc.
+ * On browser, initiates standard file download.
+ * 
+ * @param {string} filename 
+ * @param {string} textContent 
+ * @param {string} [dialogTitle='Save Recovery Key']
+ * @returns {Promise<{ success: boolean, uri?: string, cancelled?: boolean }>}
+ */
+export async function downloadTextFile(filename, textContent, dialogTitle = 'Save Recovery Key') {
+  const isNative = typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform && Capacitor.isNativePlatform();
+
+  if (isNative) {
+    try {
+      const fileResult = await Filesystem.writeFile({
+        path: filename,
+        data: textContent,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+
+      await Share.share({
+        title: dialogTitle,
+        text: textContent,
+        url: fileResult.uri,
+        dialogTitle,
+      });
+
+      return { success: true, uri: fileResult.uri, filename };
+    } catch (err) {
+      if (err?.message?.includes('canceled') || err?.message?.includes('dismissed') || err?.message?.includes('closed')) {
+        return { success: true, cancelled: true, filename };
+      }
+      throw new Error(`Failed to save file on device: ${err.message}`);
+    }
+  } else if (typeof document !== 'undefined') {
+    const blob = new Blob([textContent], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    return { success: true, filename };
+  } else {
     return { success: true, filename };
   }
 }

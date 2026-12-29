@@ -63,11 +63,13 @@ if (typeof document !== 'undefined') {
   // 1. If timer expired while app was hidden/minimized, clear immediately upon returning
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible' && clearExpiryTime > 0 && Date.now() >= clearExpiryTime) {
+      clearExpiryTime = 0;
       await attemptClearClipboard();
     }
   });
   window.addEventListener('focus', async () => {
     if (clearExpiryTime > 0 && Date.now() >= clearExpiryTime) {
+      clearExpiryTime = 0;
       await attemptClearClipboard();
     }
   });
@@ -197,14 +199,14 @@ async function attemptClearClipboard() {
       try {
         await VaultGuardAutofill.clearClipboard();
       } catch (e) {}
-    }
-
-    // Web clear (direct write without readText gesture dependency)
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        await navigator.clipboard.writeText('');
-      } catch (e) {
-        // Document may be unfocused; visibility/focus listener will re-attempt when focused
+    } else {
+      // Web clear (direct write without readText gesture dependency; only for browser)
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText('');
+        } catch (e) {
+          // Document may be unfocused
+        }
       }
     }
 

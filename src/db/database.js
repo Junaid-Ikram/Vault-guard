@@ -1,20 +1,24 @@
 /**
  * VaultGuard — IndexedDB Database Layer with Atomic Transactions (database.js)
  * 
- * Manages persistent storage for vault_meta, encrypted entries, and categories.
+ * Manages persistent storage for vault_meta, encrypted entries, categories,
+ * sync_queue, and conflict_archive.
  * All multi-record updates use native IndexedDB transactions for atomicity.
  * 
  * SECURITY RULE: Stored entries contain ONLY encrypted ciphertext and IVs.
  * Titles, passwords, usernames, URLs, and notes are never stored unencrypted.
+ * Sync metadata fields contain zero plaintext credentials.
  */
 
 export const DB_NAME = 'vaultguard_db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const STORES = {
   VAULT_META: 'vault_meta',
   ENTRIES: 'entries',
   CATEGORIES: 'categories',
+  SYNC_QUEUE: 'sync_queue',
+  CONFLICT_ARCHIVE: 'conflict_archive',
 };
 
 export const DEFAULT_CATEGORIES = [
@@ -29,7 +33,22 @@ export const DEFAULT_CATEGORIES = [
 let dbInstance = null;
 
 /**
+ * Closes the currently cached database instance.
+ * Useful for tests and version upgrade transitions.
+ */
+export function closeDatabase() {
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch (e) {}
+    dbInstance = null;
+  }
+}
+
+/**
  * Opens or upgrades the IndexedDB database.
+ * Supports defensive v1 -> v2 schema evolution without destructive data loss.
+ * 
  * @returns {Promise<IDBDatabase>}
  */
 export function openDatabase() {
@@ -42,24 +61,149 @@ export function openDatabase() {
 
     request.onupgradeneeded = (event) => {
       const db = event.target.result;
+      const tx = event.target.transaction;
+      const oldVersion = event.oldVersion;
 
-      // 1. vault_meta store
-      if (!db.objectStoreNames.contains(STORES.VAULT_META)) {
-        db.createObjectStore(STORES.VAULT_META, { keyPath: 'id' });
+      // ── Version 1: Initial Stores ──
+      if (oldVersion < 1) {
+        // 1. vault_meta store
+        if (!db.objectStoreNames.contains(STORES.VAULT_META)) {
+          db.createObjectStore(STORES.VAULT_META, { keyPath: 'id' });
+        }
+
+        // 2. entries store with legacy indexes
+        if (!db.objectStoreNames.contains(STORES.ENTRIES)) {
+          const entryStore = db.createObjectStore(STORES.ENTRIES, { keyPath: 'id' });
+          entryStore.createIndex('type', 'type', { unique: false });
+          entryStore.createIndex('category', 'category', { unique: false });
+          entryStore.createIndex('isFavorite', 'isFavorite', { unique: false });
+          entryStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+        }
+
+        // 3. categories store
+        if (!db.objectStoreNames.contains(STORES.CATEGORIES)) {
+          db.createObjectStore(STORES.CATEGORIES, { keyPath: 'id' });
+        }
       }
 
-      // 2. entries store with indexes
-      if (!db.objectStoreNames.contains(STORES.ENTRIES)) {
-        const entryStore = db.createObjectStore(STORES.ENTRIES, { keyPath: 'id' });
-        entryStore.createIndex('type', 'type', { unique: false });
-        entryStore.createIndex('category', 'category', { unique: false });
-        entryStore.createIndex('isFavorite', 'isFavorite', { unique: false });
-        entryStore.createIndex('updatedAt', 'updatedAt', { unique: false });
-      }
+      // ── Version 2: Multi-Device Sync Stores, Indexes & Migration ──
+      if (oldVersion < 2) {
+        // 1. Create sync_queue store
+        if (!db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
+          const queueStore = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'operationId' });
+          queueStore.createIndex('idx_entityId', 'entityId', { unique: false });
+          queueStore.createIndex('idx_status', 'status', { unique: false });
+          queueStore.createIndex('idx_createdAt', 'createdAt', { unique: false });
+        }
 
-      // 3. categories store
-      if (!db.objectStoreNames.contains(STORES.CATEGORIES)) {
-        db.createObjectStore(STORES.CATEGORIES, { keyPath: 'id' });
+        // 2. Create conflict_archive store
+        if (!db.objectStoreNames.contains(STORES.CONFLICT_ARCHIVE)) {
+          const conflictStore = db.createObjectStore(STORES.CONFLICT_ARCHIVE, { keyPath: 'conflictId' });
+          conflictStore.createIndex('idx_entityId', 'entityId', { unique: false });
+          conflictStore.createIndex('idx_detectedAt', 'detectedAt', { unique: false });
+        }
+
+        // 3. Add sync indexes to entries store
+        if (db.objectStoreNames.contains(STORES.ENTRIES)) {
+          const entryStore = tx.objectStore(STORES.ENTRIES);
+          if (!entryStore.indexNames.contains('idx_syncVersion')) {
+            entryStore.createIndex('idx_syncVersion', 'syncVersion', { unique: false });
+          }
+          if (!entryStore.indexNames.contains('idx_isDeleted')) {
+            entryStore.createIndex('idx_isDeleted', 'isDeleted', { unique: false });
+          }
+
+          // 4. Defensive migration of existing entry records
+          const cursorReq = entryStore.openCursor();
+          cursorReq.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              const record = cursor.value;
+
+              // Defensive syncVersion: must be number >= 1
+              const validSyncVersion = (typeof record.syncVersion === 'number' && record.syncVersion >= 1)
+                ? record.syncVersion
+                : 1;
+
+              // Defensive deviceId: string | null
+              const validDeviceId = (typeof record.deviceId === 'string' && record.deviceId.trim().length > 0)
+                ? record.deviceId
+                : null;
+
+              // Defensive vekVersion: must be number >= 1
+              const validVekVersion = (typeof record.vekVersion === 'number' && record.vekVersion >= 1)
+                ? record.vekVersion
+                : 1;
+
+              // Defensive isDeleted: boolean
+              const validIsDeleted = typeof record.isDeleted === 'boolean'
+                ? record.isDeleted
+                : false;
+
+              // Defensive deletedAt: string | null. Must be null if isDeleted is false
+              let validDeletedAt = null;
+              if (validIsDeleted && (typeof record.deletedAt === 'string' || typeof record.deletedAt === 'number')) {
+                validDeletedAt = typeof record.deletedAt === 'number'
+                  ? new Date(record.deletedAt).toISOString()
+                  : record.deletedAt;
+              }
+
+              record.syncVersion = validSyncVersion;
+              record.deviceId = validDeviceId;
+              record.vekVersion = validVekVersion;
+              record.isDeleted = validIsDeleted;
+              record.deletedAt = validDeletedAt;
+
+              cursor.update(record);
+              cursor.continue();
+            }
+          };
+        }
+
+        // 5. Defensive migration of existing vault_meta record
+        if (db.objectStoreNames.contains(STORES.VAULT_META)) {
+          const metaStore = tx.objectStore(STORES.VAULT_META);
+          const metaCursorReq = metaStore.openCursor();
+          metaCursorReq.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              const meta = cursor.value;
+
+              // vaultId: If missing or invalid, generate secure UUID
+              if (typeof meta.vaultId !== 'string' || meta.vaultId.trim().length === 0) {
+                meta.vaultId = typeof crypto !== 'undefined' && crypto.randomUUID
+                  ? crypto.randomUUID()
+                  : `vault-${Date.now()}`;
+              }
+
+              // deviceId: null in Phase 1A (assigned in Phase 1B)
+              meta.deviceId = (typeof meta.deviceId === 'string' && meta.deviceId.trim().length > 0)
+                ? meta.deviceId
+                : null;
+
+              // vekVersion: must be number >= 1
+              if (typeof meta.vekVersion !== 'number' || meta.vekVersion < 1) {
+                meta.vekVersion = 1;
+              }
+
+              // cloudLinked: boolean, default false
+              meta.cloudLinked = typeof meta.cloudLinked === 'boolean'
+                ? meta.cloudLinked
+                : false;
+
+              // passwordChangeVersion: must be number >= 1
+              if (typeof meta.passwordChangeVersion !== 'number' || meta.passwordChangeVersion < 1) {
+                meta.passwordChangeVersion = 1;
+              }
+
+              // CRITICAL: Existing cryptographic fields (salt, encryptedVEK, recoverySalt,
+              // encryptedVEK_recovery) are preserved exactly as-is. NEVER regenerated.
+
+              cursor.update(meta);
+              cursor.continue();
+            }
+          };
+        }
       }
     };
 
@@ -162,13 +306,24 @@ export async function setVaultMeta(meta) {
 
 /**
  * Retrieves all encrypted entries.
+ * By default filters out soft-deleted tombstones (isDeleted === true).
+ * Pass includeDeleted = true when managing sync queues or tombstone replication.
+ * 
+ * @param {boolean} [includeDeleted=false]
  * @returns {Promise<Array<object>>}
  */
-export async function getAllEntries() {
+export async function getAllEntries(includeDeleted = false) {
   return runTransaction(STORES.ENTRIES, 'readonly', (stores) => {
     return new Promise((resolve, reject) => {
       const req = stores[STORES.ENTRIES].getAll();
-      req.onsuccess = () => resolve(req.result || []);
+      req.onsuccess = () => {
+        const records = req.result || [];
+        if (includeDeleted) {
+          resolve(records);
+        } else {
+          resolve(records.filter((r) => r.isDeleted !== true));
+        }
+      };
       req.onerror = () => reject(req.error);
     });
   });
@@ -190,8 +345,10 @@ export async function getEntryById(id) {
 }
 
 /**
- * Saves or updates an encrypted entry.
- * @param {object} entry - Must contain { id, type, iv, ciphertext, category, isFavorite, createdAt, updatedAt }
+ * Saves or updates an encrypted entry with default sync fields.
+ * Backward compatible with existing callers.
+ * 
+ * @param {object} entry - Must contain { id, iv, ciphertext }
  * @returns {Promise<void>}
  */
 export async function saveEntry(entry) {
@@ -199,15 +356,24 @@ export async function saveEntry(entry) {
     throw new Error('Invalid entry record: id, iv, and ciphertext are required');
   }
 
+  const isDeleted = typeof entry.isDeleted === 'boolean' ? entry.isDeleted : false;
+  const deletedAt = isDeleted ? (entry.deletedAt || new Date().toISOString()) : null;
+
   const record = {
     id: entry.id,
     type: entry.type || 'login',
     iv: entry.iv,
     ciphertext: entry.ciphertext,
     category: entry.category || 'cat-personal',
+    androidPackage: entry.androidPackage || '',
     isFavorite: Boolean(entry.isFavorite),
     createdAt: entry.createdAt || Date.now(),
     updatedAt: Date.now(),
+    syncVersion: typeof entry.syncVersion === 'number' && entry.syncVersion >= 1 ? entry.syncVersion : 1,
+    deviceId: (typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0) ? entry.deviceId : null,
+    vekVersion: typeof entry.vekVersion === 'number' && entry.vekVersion >= 1 ? entry.vekVersion : 1,
+    isDeleted: isDeleted,
+    deletedAt: deletedAt,
   };
 
   return runTransaction(STORES.ENTRIES, 'readwrite', (stores) => {
@@ -216,7 +382,149 @@ export async function saveEntry(entry) {
 }
 
 /**
- * Deletes an entry by ID.
+ * Saves or updates an encrypted entry and records a synchronization operation
+ * within a single atomic IndexedDB transaction.
+ * 
+ * ATOMIC GUARANTEE:
+ * - If the entry write fails, no sync_queue operation is committed.
+ * - If the queue write fails, no entry change is committed.
+ * - Increments syncVersion on update (syncVersion = old + 1).
+ * - Generates a stable, unique operationId for retry idempotency.
+ * 
+ * @param {object} entry - Must contain { id, iv, ciphertext }
+ * @param {object} [options={}] - Optional overrides { operation, operationId, syncVersion, deviceId }
+ * @returns {Promise<{ entry: object, queue: object }>}
+ */
+export async function saveEntryAtomic(entry, options = {}) {
+  if (!entry || !entry.id || !entry.iv || !entry.ciphertext) {
+    throw new Error('Invalid entry record: id, iv, and ciphertext are required');
+  }
+
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORES.ENTRIES, STORES.SYNC_QUEUE], 'readwrite');
+    const entryStore = tx.objectStore(STORES.ENTRIES);
+    const queueStore = tx.objectStore(STORES.SYNC_QUEUE);
+
+    let savedRecord = null;
+    let queueRecord = null;
+
+    tx.onerror = () => {
+      reject(new Error(`saveEntryAtomic transaction failed: ${tx.error ? (tx.error.message || tx.error) : 'Unknown error'}`));
+    };
+
+    tx.onabort = () => {
+      reject(new Error('saveEntryAtomic transaction was aborted'));
+    };
+
+    tx.oncomplete = () => {
+      resolve({ entry: savedRecord, queue: queueRecord });
+    };
+
+    // 1. Check existing record to determine create vs update and calculate syncVersion
+    const getReq = entryStore.get(entry.id);
+
+    getReq.onerror = () => {
+      tx.abort();
+      reject(getReq.error);
+    };
+
+    getReq.onsuccess = () => {
+      const existing = getReq.result;
+      const isUpdate = existing !== undefined && existing !== null;
+      const operation = options.operation || (isUpdate ? 'update' : 'create');
+
+      let syncVersion = 1;
+      if (typeof options.syncVersion === 'number' && options.syncVersion >= 1) {
+        syncVersion = options.syncVersion;
+      } else if (isUpdate) {
+        const oldVersion = (typeof existing.syncVersion === 'number' && existing.syncVersion >= 1)
+          ? existing.syncVersion
+          : 1;
+        syncVersion = oldVersion + 1;
+      } else if (typeof entry.syncVersion === 'number' && entry.syncVersion >= 1) {
+        syncVersion = entry.syncVersion;
+      }
+
+      const isDeleted = typeof entry.isDeleted === 'boolean'
+        ? entry.isDeleted
+        : (isUpdate ? Boolean(existing.isDeleted) : false);
+
+      const deletedAt = isDeleted
+        ? (entry.deletedAt || (isUpdate && existing.deletedAt) || new Date().toISOString())
+        : null;
+
+      savedRecord = {
+        id: entry.id,
+        type: entry.type || (isUpdate ? existing.type : 'login'),
+        iv: entry.iv,
+        ciphertext: entry.ciphertext,
+        category: entry.category || (isUpdate ? existing.category : 'cat-personal'),
+        androidPackage: entry.androidPackage !== undefined
+          ? entry.androidPackage
+          : (isUpdate ? (existing.androidPackage || '') : ''),
+        isFavorite: entry.isFavorite !== undefined
+          ? Boolean(entry.isFavorite)
+          : (isUpdate ? Boolean(existing.isFavorite) : false),
+        createdAt: entry.createdAt || (isUpdate ? existing.createdAt : Date.now()),
+        updatedAt: Date.now(),
+        syncVersion: syncVersion,
+        deviceId: options.deviceId || entry.deviceId || (isUpdate ? existing.deviceId : null),
+        vekVersion: typeof entry.vekVersion === 'number' && entry.vekVersion >= 1
+          ? entry.vekVersion
+          : (isUpdate && existing.vekVersion ? existing.vekVersion : 1),
+        isDeleted: isDeleted,
+        deletedAt: deletedAt,
+      };
+
+      const operationId = options.operationId || (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `op-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
+
+      // Queue payload contains encrypted blob & sync metadata.
+      // ZERO plaintext passwords, usernames, URLs, or notes!
+      const queuePayload = {
+        id: savedRecord.id,
+        type: savedRecord.type,
+        category: savedRecord.category,
+        androidPackage: savedRecord.androidPackage,
+        isFavorite: savedRecord.isFavorite,
+        iv: savedRecord.iv,
+        ciphertext: savedRecord.ciphertext,
+        syncVersion: savedRecord.syncVersion,
+        deviceId: savedRecord.deviceId,
+        vekVersion: savedRecord.vekVersion,
+        isDeleted: savedRecord.isDeleted,
+        deletedAt: savedRecord.deletedAt,
+        createdAt: savedRecord.createdAt,
+        updatedAt: savedRecord.updatedAt,
+      };
+
+      queueRecord = {
+        operationId: operationId,
+        entityType: 'entry',
+        entityId: savedRecord.id,
+        operation: operation,
+        payload: queuePayload,
+        createdAt: new Date().toISOString(),
+        retryCount: 0,
+        status: 'pending',
+      };
+
+      try {
+        entryStore.put(savedRecord);
+        queueStore.put(queueRecord);
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
+    };
+  });
+}
+
+/**
+ * Deletes an entry by ID from the entries store.
  * @param {string} id 
  * @returns {Promise<void>}
  */
@@ -283,18 +591,118 @@ export async function deleteCategory(id) {
   });
 }
 
+// ── Sync Queue Helpers (Phase 1A Foundation) ──
+
+/**
+ * Retrieves all queued synchronization operations.
+ * @param {string} [status] - Optional filter by status ('pending', etc.)
+ * @returns {Promise<Array<object>>}
+ */
+export async function getSyncQueue(status = null) {
+  return runTransaction(STORES.SYNC_QUEUE, 'readonly', (stores) => {
+    return new Promise((resolve, reject) => {
+      if (status) {
+        const index = stores[STORES.SYNC_QUEUE].index('idx_status');
+        const req = index.getAll(status);
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      } else {
+        const req = stores[STORES.SYNC_QUEUE].getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      }
+    });
+  });
+}
+
+/**
+ * Retrieves a single sync_queue item by operationId.
+ * @param {string} operationId 
+ * @returns {Promise<object|null>}
+ */
+export async function getSyncQueueItem(operationId) {
+  return runTransaction(STORES.SYNC_QUEUE, 'readonly', (stores) => {
+    return new Promise((resolve, reject) => {
+      const req = stores[STORES.SYNC_QUEUE].get(operationId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  });
+}
+
+/**
+ * Deletes a processed sync_queue item.
+ * @param {string} operationId 
+ * @returns {Promise<void>}
+ */
+export async function deleteSyncQueueItem(operationId) {
+  return runTransaction(STORES.SYNC_QUEUE, 'readwrite', (stores) => {
+    stores[STORES.SYNC_QUEUE].delete(operationId);
+  });
+}
+
+/**
+ * Clears all operations from the sync_queue.
+ * @returns {Promise<void>}
+ */
+export async function clearSyncQueue() {
+  return runTransaction(STORES.SYNC_QUEUE, 'readwrite', (stores) => {
+    stores[STORES.SYNC_QUEUE].clear();
+  });
+}
+
+// ── Conflict Archive Helpers (Phase 1A Foundation) ──
+
+/**
+ * Retrieves all records from conflict_archive.
+ * @returns {Promise<Array<object>>}
+ */
+export async function getConflictArchive() {
+  return runTransaction(STORES.CONFLICT_ARCHIVE, 'readonly', (stores) => {
+    return new Promise((resolve, reject) => {
+      const req = stores[STORES.CONFLICT_ARCHIVE].getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  });
+}
+
+/**
+ * Saves a conflict record into conflict_archive.
+ * @param {object} conflictRecord 
+ * @returns {Promise<void>}
+ */
+export async function saveConflictRecord(conflictRecord) {
+  if (!conflictRecord || !conflictRecord.conflictId) {
+    throw new Error('Invalid conflict record: conflictId is required');
+  }
+  return runTransaction(STORES.CONFLICT_ARCHIVE, 'readwrite', (stores) => {
+    stores[STORES.CONFLICT_ARCHIVE].put(conflictRecord);
+  });
+}
+
 // ── Vault Wipe & Atomic Bulk Operations ──
 
 /**
- * Wipes all application records from IndexedDB.
+ * Wipes all application records from IndexedDB across all stores.
  * SECURITY NOTE: This removes all database records; it is not physical hardware-level erasure.
  * @returns {Promise<void>}
  */
 export async function wipeAllVaultData() {
-  return runTransaction([STORES.VAULT_META, STORES.ENTRIES, STORES.CATEGORIES], 'readwrite', (stores) => {
-    stores[STORES.VAULT_META].clear();
-    stores[STORES.ENTRIES].clear();
-    stores[STORES.CATEGORIES].clear();
+  const storeNames = [
+    STORES.VAULT_META,
+    STORES.ENTRIES,
+    STORES.CATEGORIES,
+    STORES.SYNC_QUEUE,
+    STORES.CONFLICT_ARCHIVE,
+  ];
+
+  return runTransaction(storeNames, 'readwrite', (stores) => {
+    for (const name of storeNames) {
+      if (stores[name]) {
+        stores[name].clear();
+      }
+    }
   });
 }
 
@@ -307,4 +715,3 @@ export async function clearAllEntries() {
     stores[STORES.ENTRIES].clear();
   });
 }
-

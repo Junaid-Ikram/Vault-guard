@@ -6,18 +6,15 @@
  * or sensitive API responses.
  */
 
-const CACHE_NAME = 'vaultguard-v1';
+const CACHE_NAME = 'vaultguard-v1.3';
 
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
   '/favicon.svg',
-  '/fonts/Inter-Regular.woff2',
-  '/fonts/Inter-Medium.woff2',
-  '/fonts/Inter-SemiBold.woff2',
-  '/fonts/Outfit-SemiBold.woff2',
-  '/fonts/Outfit-Bold.woff2',
+  '/favicon.png',
+  '/logo.png',
 ];
 
 // Install — pre-cache app shell

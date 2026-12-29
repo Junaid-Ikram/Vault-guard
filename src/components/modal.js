@@ -10,6 +10,7 @@ import { renderStrengthMeter } from './strength-meter.js';
 import { showToast } from './toast.js';
 import { CATEGORY_PALETTE, CATEGORY_ICONS } from '../services/category.js';
 import { copySensitiveText } from '../services/clipboard.js';
+import { downloadTextFile } from '../services/backup.js';
 
 /**
  * Shows a confirmation modal dialog.
@@ -346,18 +347,17 @@ export function showRecoveryKeyModal(recoveryKey) {
       }
     });
 
-    overlay.querySelector('.download-btn').addEventListener('click', () => {
+    overlay.querySelector('.download-btn').addEventListener('click', async () => {
       const content = `VAULTGUARD RECOVERY KEY\n====================\n\nKey: ${recoveryKey}\nGenerated: ${new Date().toISOString()}\n\nIMPORTANT: Keep this file secure and offline.`;
-      const blob = new Blob([content], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `vaultguard-recovery-key-${new Date().toISOString().slice(0, 10)}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Recovery key downloaded', 'success');
+      const filename = `vaultguard-recovery-key-${new Date().toISOString().slice(0, 10)}.txt`;
+      try {
+        const res = await downloadTextFile(filename, content, 'VaultGuard Recovery Key');
+        if (!res?.cancelled) {
+          showToast('Recovery key file saved', 'success');
+        }
+      } catch (err) {
+        showToast('Could not save recovery key file', 'error');
+      }
     });
 
     overlay.querySelector('.close-btn').addEventListener('click', cleanup);
@@ -376,9 +376,10 @@ export function showRecoveryKeyModal(recoveryKey) {
 export function showPasswordPromptModal(options) {
   const {
     title,
-    subtitle,
+    subtitle = options.message || '',
     placeholder = 'Password',
     confirmText = 'Confirm',
+    inputType = options.inputType || 'password',
   } = options;
 
   return new Promise((resolve) => {
@@ -391,13 +392,14 @@ export function showPasswordPromptModal(options) {
           <div style="color: var(--accent-primary); display: flex;">${getIcon('lock', { size: 24 })}</div>
           <h3>${title}</h3>
         </div>
+        ${subtitle ? `
         <p style="font-size: var(--font-sm); color: var(--text-secondary); margin-bottom: var(--space-4);">
           ${subtitle}
-        </p>
+        </p>` : ''}
 
         <form class="prompt-form" style="display: flex; flex-direction: column; gap: var(--space-3);">
           <div style="position: relative; display: flex; align-items: center;">
-            <input type="password" class="prompt-input" placeholder="${placeholder}" autofocus required />
+            <input type="${inputType}" class="prompt-input" placeholder="${placeholder}" value="${options.defaultValue || ''}" autofocus required />
             <button type="button" class="btn-icon toggle-visibility-btn" style="position: absolute; right: 4px;" title="Show/hide password">
               ${getIcon('eye', { size: 18 })}
             </button>
@@ -420,7 +422,7 @@ export function showPasswordPromptModal(options) {
 
     input.focus();
 
-    let isVisible = false;
+    let isVisible = inputType !== 'password';
     toggleBtn.addEventListener('click', () => {
       isVisible = !isVisible;
       input.type = isVisible ? 'text' : 'password';

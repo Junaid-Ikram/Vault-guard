@@ -9,7 +9,7 @@
  */
 
 import { decryptEntry } from '../crypto/encryption.js';
-import { getAllEntries } from '../db/database.js';
+import { getAllEntries, saveEntryAtomic } from '../db/database.js';
 
 let searchIndex = null; // Map<entryId, SearchableItem>
 
@@ -42,19 +42,36 @@ export async function buildSearchIndex(encryptedEntries, vek) {
   }
 
   for (const record of encryptedEntries) {
+    // CRITICAL: Never index or display soft-deleted entries/tombstones!
+    if (record.isDeleted === true) {
+      continue;
+    }
+
     try {
-      const decrypted = await decryptEntry(record.ciphertext, record.iv, vek, record.id, record.type);
+      let decrypted = null;
+      let effectiveType = record.type;
+      try {
+        decrypted = await decryptEntry(record.ciphertext, record.iv, vek, record.id, record.type);
+      } catch (err) {
+        // Fallback: If type was mismatched or defaulted, probe without type
+        decrypted = await decryptEntry(record.ciphertext, record.iv, vek, record.id, null);
+        if (decrypted && decrypted.type) {
+          effectiveType = decrypted.type;
+          record.type = effectiveType;
+          saveEntryAtomic(record, { operation: 'update' }).catch(() => {});
+        }
+      }
       
       let subtitle = '';
 
-      if (record.type === 'login') {
+      if (effectiveType === 'login') {
         subtitle = decrypted.username || '';
-      } else if (record.type === 'card') {
+      } else if (effectiveType === 'card') {
         const last4 = (decrypted.cardNumber || '').slice(-4);
         subtitle = last4 ? `•••• •••• •••• ${last4}` : (decrypted.cardholderName || '');
-      } else if (record.type === 'identity') {
+      } else if (effectiveType === 'identity') {
         subtitle = decrypted.email || `${decrypted.firstName || ''} ${decrypted.lastName || ''}`.trim();
-      } else if (record.type === 'note') {
+      } else if (effectiveType === 'note') {
         subtitle = (decrypted.content || '').slice(0, 40);
       }
 

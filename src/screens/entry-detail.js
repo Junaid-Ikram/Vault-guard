@@ -12,7 +12,8 @@
 import { getIcon } from '../components/icons.js';
 import { getActiveVEK } from '../services/vault.js';
 import { encryptEntry, decryptEntry } from '../crypto/encryption.js';
-import { getEntryById, saveEntry, deleteEntry } from '../db/database.js';
+import { getEntryById, saveEntry, saveEntryAtomic } from '../db/database.js';
+import { deleteEntryAtomic, drainSyncQueue } from '../services/sync-engine.js';
 import { getCategories } from '../services/category.js';
 import { updateIndexEntry, removeIndexEntry } from '../services/search.js';
 import { copySensitiveText } from '../services/clipboard.js';
@@ -20,6 +21,7 @@ import { renderStrengthMeter } from '../components/strength-meter.js';
 import { createCategoryPicker } from '../components/category-picker.js';
 import { showConfirmModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
+import { isCloudSignedIn } from '../services/cloud-auth.js';
 import { detectPackageFromInput, getAppInfo, getAppNameFromPackage, syncCredentialToNative, deleteCredentialFromNative } from '../services/autofill.js';
 import { showAppPickerModal } from '../components/app-picker-modal.js';
 import { getBrandLogoSvg, getAppLogoHtml } from '../components/brand-logos.js';
@@ -126,11 +128,54 @@ export async function renderEntryDetail(containerEl, navigate, params = {}) {
     entryType = currentRecord.type;
     const vek = getActiveVEK();
     try {
-      initialPayload = await decryptEntry(currentRecord.ciphertext, currentRecord.iv, vek, currentRecord.id, currentRecord.type);
+      try {
+        initialPayload = await decryptEntry(currentRecord.ciphertext, currentRecord.iv, vek, currentRecord.id, currentRecord.type);
+      } catch (firstErr) {
+        // Fallback: probe candidate types if stored type was mismatched/defaulted
+        initialPayload = await decryptEntry(currentRecord.ciphertext, currentRecord.iv, vek, currentRecord.id, null);
+        if (initialPayload?.type && initialPayload.type !== currentRecord.type) {
+          entryType = initialPayload.type;
+          currentRecord.type = entryType;
+          saveEntryAtomic(currentRecord, { operation: 'update' }).catch(() => {});
+        }
+      }
     } catch (e) {
-      showToast('Failed to decrypt entry: data corrupted', 'error');
-      navigate('vault-list');
-      return;
+      // Attempt auto-healing using candidate envelopes and known previous passwords
+      const { healAndVerifyAllEntries } = await import('../services/vault.js');
+      const healRes = await healAndVerifyAllEntries(vek);
+      if (healRes.healed > 0) {
+        currentRecord = await getEntryById(params.id);
+        try {
+          initialPayload = await decryptEntry(currentRecord.ciphertext, currentRecord.iv, vek, currentRecord.id, currentRecord.type);
+        } catch (retryErr) {}
+      }
+
+      if (!initialPayload) {
+        // Offer prompt for previous master password
+        const { showPasswordPromptModal } = await import('../components/modal.js');
+        const candidatePw = await showPasswordPromptModal({
+          title: 'Recover Vault Entry',
+          message: 'This entry was encrypted with a previous master password. Enter your previous master password to decrypt and re-encrypt it into your vault:',
+          placeholder: 'Previous Master Password',
+          confirmText: 'Recover & Re-wrap',
+        });
+
+        if (candidatePw) {
+          const res = await healAndVerifyAllEntries(vek, null, candidatePw);
+          if (res.healed > 0) {
+            currentRecord = await getEntryById(params.id);
+            try {
+              initialPayload = await decryptEntry(currentRecord.ciphertext, currentRecord.iv, vek, currentRecord.id, currentRecord.type);
+              showToast('Entry successfully recovered and re-wrapped!', 'success');
+            } catch (err2) {}
+          }
+        }
+      }
+
+      if (!initialPayload) {
+        renderCorruptedEntryScreen(containerEl, navigate, currentRecord);
+        return;
+      }
     }
   } else {
     initialPayload = getDefaultPayload(entryType);
@@ -206,16 +251,14 @@ export async function renderEntryDetail(containerEl, navigate, params = {}) {
     deleteBtn.addEventListener('click', async () => {
       const confirmDelete = await showConfirmModal({
         title: 'Delete Entry?',
-        message: `Are you sure you want to delete "${initialPayload.title || 'this entry'}"? This action cannot be undone.`,
+        message: `Are you sure you want to delete "${initialPayload.title || 'this entry'}"? This permanently deletes the entry from your VaultGuard vault. This action cannot be undone.`,
         confirmText: 'Delete Permanently',
         cancelText: 'Cancel',
         isDanger: true,
       });
 
       if (confirmDelete) {
-        await deleteEntry(entryId);
-        removeIndexEntry(entryId);
-        deleteCredentialFromNative(entryId).catch(() => {});
+        await deleteEntryAtomic(entryId);
         showToast('Entry deleted', 'success');
         navigate('vault-list');
       }
@@ -781,11 +824,12 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
     const category = formData.get('category')?.toString() || 'cat-personal';
     const isFavorite = formData.get('isFavorite') === 'on';
 
-    let payloadObj = { title };
+    let payloadObj = { title, type };
 
     if (type === 'login') {
       payloadObj = {
         title,
+        type: 'login',
         url: formData.get('url')?.toString().trim() || '',
         username: formData.get('username')?.toString().trim() || '',
         password: formData.get('password')?.toString() || '',
@@ -795,6 +839,7 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
     } else if (type === 'card') {
       payloadObj = {
         title,
+        type: 'card',
         cardholderName: formData.get('cardholderName')?.toString().trim() || '',
         cardNumber: formData.get('cardNumber')?.toString().replace(/\s+/g, '') || '',
         expMonth: formData.get('expMonth')?.toString().trim() || '',
@@ -806,11 +851,13 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
     } else if (type === 'note') {
       payloadObj = {
         title,
+        type: 'note',
         content: formData.get('content')?.toString() || '',
       };
     } else if (type === 'identity') {
       payloadObj = {
         title,
+        type: 'identity',
         firstName: formData.get('firstName')?.toString().trim() || '',
         lastName: formData.get('lastName')?.toString().trim() || '',
         email: formData.get('email')?.toString().trim() || '',
@@ -831,7 +878,7 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
       const vek = getActiveVEK();
       const { iv, ciphertext } = await encryptEntry(payloadObj, vek, entryId, type);
 
-      await saveEntry({
+      await saveEntryAtomic({
         id: entryId,
         type,
         iv,
@@ -841,6 +888,8 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
         isFavorite,
         createdAt: currentRecord?.createdAt || Date.now(),
       });
+
+      drainSyncQueue().catch(() => {});
 
       updateIndexEntry(entryId, type, category, isFavorite, payloadObj);
 
@@ -856,7 +905,12 @@ function setupFormListeners(form, screen, initialPayload, type, isCreate, entryI
         }).catch(() => {});
       }
 
-      showToast(isCreate ? 'Entry saved to vault' : 'Changes saved', 'success');
+      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      if (!isOnline && isCloudSignedIn()) {
+        showToast(isCreate ? 'Saved locally (will auto-sync when online)' : 'Saved locally (will auto-sync when online)', 'info');
+      } else {
+        showToast(isCreate ? 'Entry saved to vault' : 'Changes saved', 'success');
+      }
       navigate('vault-list');
     } catch (err) {
       showToast(err.message || 'Failed to save entry', 'error');
@@ -887,4 +941,158 @@ function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
   return div.innerHTML;
+}
+
+/**
+ * Dedicated view rendered when an entry cannot be decrypted.
+ * Gives user the power to recover with previous password or permanently delete it.
+ */
+function renderCorruptedEntryScreen(containerEl, navigate, record) {
+  containerEl.innerHTML = '';
+  const screen = document.createElement('div');
+  screen.className = 'screen';
+
+  const header = document.createElement('header');
+  header.className = 'app-header';
+  header.innerHTML = `
+    <button type="button" class="btn-icon back-btn" title="Back to vault">
+      ${getIcon('arrowLeft', { size: 20 })}
+    </button>
+    <div class="header-title">
+      <span style="color: #ef4444; display: flex;">${getIcon('alertTriangle', { size: 22 })}</span>
+      <span>Corrupted Entry</span>
+    </div>
+    <div style="width: 40px;"></div>
+  `;
+  screen.appendChild(header);
+
+  header.querySelector('.back-btn').addEventListener('click', () => {
+    navigate('vault-list');
+  });
+
+  const content = document.createElement('div');
+  content.className = 'screen-container';
+  content.style.gap = 'var(--space-5)';
+  content.style.padding = 'var(--space-4)';
+
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.style.cssText = 'padding: 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 16px; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.05); border-radius: var(--radius-lg);';
+
+  const dateStr = record.updatedAt ? new Date(record.updatedAt).toLocaleString() : 'Unknown';
+
+  card.innerHTML = `
+    <div style="width: 56px; height: 56px; border-radius: 50%; background: rgba(239, 68, 68, 0.15); display: flex; align-items: center; justify-content: center; color: #ef4444;">
+      ${getIcon('alertTriangle', { size: 30 })}
+    </div>
+    <div>
+      <h3 style="font-size: var(--font-lg); font-weight: var(--weight-bold); color: #ef4444; margin-bottom: 8px;">
+        Decryption Failed
+      </h3>
+      <p style="font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; max-width: 320px; margin: 0 auto;">
+        This entry is encrypted with a master key or cryptographic salt that is no longer accessible on this device or cloud vault.
+      </p>
+    </div>
+
+    <div style="width: 100%; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 12px; font-size: var(--font-xs); text-align: left; display: flex; flex-direction: column; gap: 6px;">
+      <div style="display: flex; justify-content: space-between;">
+        <span style="color: var(--text-tertiary);">Entry ID:</span>
+        <span style="font-family: monospace; color: var(--text-secondary);">${record.id?.slice(0, 16)}...</span>
+      </div>
+      <div style="display: flex; justify-content: space-between;">
+        <span style="color: var(--text-tertiary);">Type:</span>
+        <span style="text-transform: capitalize; color: var(--text-secondary);">${record.type || 'login'}</span>
+      </div>
+      <div style="display: flex; justify-content: space-between;">
+        <span style="color: var(--text-tertiary);">Last Updated:</span>
+        <span style="color: var(--text-secondary);">${dateStr}</span>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 8px;">
+      <button type="button" class="btn btn-secondary retry-recover-btn" style="width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600;">
+        ${getIcon('key', { size: 16 })} Try Previous Password
+      </button>
+      <button type="button" class="btn delete-corrupt-btn" style="width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; background: #ef4444; color: white; border: none; border-radius: var(--radius-md);">
+        ${getIcon('trash', { size: 16 })} Permanently Delete Corrupted Entry
+      </button>
+    </div>
+  `;
+
+  content.appendChild(card);
+  screen.appendChild(content);
+  containerEl.appendChild(screen);
+
+  // Try Previous Password handler
+  card.querySelector('.retry-recover-btn').addEventListener('click', async () => {
+    const { showPasswordPromptModal } = await import('../components/modal.js');
+    const prevPw = await showPasswordPromptModal({
+      title: 'Recover Vault Entry',
+      message: 'Enter your previous Master Password to decrypt and re-wrap this entry into your active vault:',
+      placeholder: 'Previous Master Password',
+      confirmText: 'Recover Entry',
+    });
+    if (prevPw) {
+      const { healAndVerifyAllEntries, getActiveVEK } = await import('../services/vault.js');
+      const vek = getActiveVEK();
+      const res = await healAndVerifyAllEntries(vek, null, prevPw);
+      if (res.healed > 0) {
+        showToast('Entry successfully recovered and re-wrapped!', 'success');
+        renderEntryDetail(containerEl, navigate, { id: record.id, mode: 'view' });
+      } else {
+        showToast('Could not decrypt entry with this password', 'error');
+      }
+    }
+  });
+
+  // Permanently Delete handler
+  card.querySelector('.delete-corrupt-btn').addEventListener('click', async () => {
+    const { showConfirmModal } = await import('../components/modal.js');
+    const confirm = await showConfirmModal({
+      title: 'Permanently Delete Corrupted Entry?',
+      message: 'This unreadable entry will be permanently removed from this device and your cloud vault. It cannot be recovered later.',
+      confirmText: 'Permanently Delete',
+      cancelText: 'Cancel',
+      isDanger: true,
+    });
+
+    if (confirm) {
+      try {
+        const { deleteEntryAtomic, drainSyncQueue } = await import('../services/sync-engine.js');
+        const { removeIndexEntry } = await import('../services/search.js');
+        const { deleteCredentialFromNative } = await import('../services/autofill.js');
+        const { getVaultMeta } = await import('../db/database.js');
+
+        await deleteEntryAtomic(record.id);
+        removeIndexEntry(record.id);
+        deleteCredentialFromNative(record.id).catch(() => {});
+
+        // Direct Firestore deletion
+        const meta = await getVaultMeta();
+        if (meta?.cloudLinked) {
+          try {
+            const { getFirebaseDb, getFirebaseAuth } = await import('../services/firebase-config.js');
+            const db = getFirebaseDb();
+            const auth = getFirebaseAuth();
+            const uid = auth?.currentUser?.uid;
+            if (db) {
+              const { doc, deleteDoc } = await import('firebase/firestore');
+              if (meta.vaultId) {
+                await deleteDoc(doc(db, 'vaults', meta.vaultId, 'entries', record.id)).catch(() => {});
+              }
+              if (uid && uid !== meta.vaultId) {
+                await deleteDoc(doc(db, 'vaults', uid, 'entries', record.id)).catch(() => {});
+              }
+            }
+          } catch (e) {}
+          drainSyncQueue().catch(() => {});
+        }
+
+        showToast('Corrupted entry permanently deleted', 'success');
+        navigate('vault-list');
+      } catch (err) {
+        showToast(err.message || 'Failed to delete entry', 'error');
+      }
+    }
+  });
 }

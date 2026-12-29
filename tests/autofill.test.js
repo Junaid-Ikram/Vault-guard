@@ -13,7 +13,7 @@
 
 import 'fake-indexeddb/auto';
 import { createVault, getActiveVEK, lockVault } from '../src/services/vault.js';
-import { saveEntry, getAllEntries, wipeAllVaultData } from '../src/db/database.js';
+import { saveEntry, getAllEntries, getSyncQueue, wipeAllVaultData } from '../src/db/database.js';
 import { encryptEntry } from '../src/crypto/encryption.js';
 import { updateIndexEntry, buildSearchIndex } from '../src/services/search.js';
 import {
@@ -161,6 +161,11 @@ async function runTests() {
   // Verify security: No plaintext password in returned matched summaries
   assert(instaMatches[0].password === undefined, 'Security: Plaintext password is not exposed in AutoFill summary');
 
+  // Verify Google Sign-In aliasing: com.google.android.gms matches saved Gmail credential
+  const googleSignInMatches = matchCredentialsForAutofill({ packageId: 'com.google.android.gms' });
+  assert(googleSignInMatches.length === 1, 'Google Sign-In package com.google.android.gms matches 1 Gmail account');
+  assert(googleSignInMatches[0].username === 'alex.chen@gmail.com', 'Google Sign-In matched correct Gmail username');
+
   // ── Step 4: Strict Application Isolation ──
   console.log('\n--- 4. Testing Strict Application Isolation ---');
   // AutoFill request from Facebook: Must NOT show Instagram, Gmail, or Custom portal!
@@ -247,6 +252,21 @@ async function runTests() {
   assert(spotifyDbRecord.ciphertext !== undefined, 'Record has encrypted ciphertext');
   assert(spotifyDbRecord.iv !== undefined, 'Record has cryptographic IV');
   assert(JSON.stringify(spotifyDbRecord).includes('SuperFreshPassword99!') === false, 'Security: Zero plaintext password in database');
+
+  // Verify AutoSave atomically enqueues the new credential into sync_queue for Cloud Sync
+  const queuedOps = await getSyncQueue();
+  assert(queuedOps.some((op) => op.entityId === saveResult.id && op.operation === 'create'), 'Auto-saved credential enqueued in sync_queue for Cloud Sync');
+
+  // Verify X / Twitter domain aliasing without single-letter substring leaks into unrelated apps
+  await autoSaveCredential({
+    url: 'https://x.com',
+    username: 'x_handle',
+    password: 'XSecretPassword123!',
+    title: 'X Account',
+    vek,
+  });
+  assert(matchCredentialsForAutofill({ packageId: 'com.twitter.android' }).some((m) => m.username === 'x_handle'), 'x.com login matches com.twitter.android');
+  assert(matchCredentialsForAutofill({ packageId: 'com.netflix.mediaclient' }).length === 0, 'x.com login never leaks to com.netflix.mediaclient');
 
   // ── Summary ──
   console.log('\n========================================');

@@ -19,6 +19,8 @@ import {
 } from '../services/auth-guard.js';
 import { showToast } from '../components/toast.js';
 
+import { getVaultMeta, setVaultMeta } from '../db/database.js';
+
 /**
  * Renders the Lock Screen.
  * 
@@ -38,6 +40,14 @@ export function renderLockScreen(containerEl, navigate) {
     containerEl.innerHTML = '';
     const screen = document.createElement('div');
     screen.className = 'screen lock-screen';
+
+    // Check device revocation state
+    const meta = await getVaultMeta();
+    if (meta && meta.isRevoked) {
+      renderDeviceRevokedView(screen, meta);
+      containerEl.appendChild(screen);
+      return;
+    }
 
     // Check authoritative lockout status
     const status = await getLockoutStatus();
@@ -59,6 +69,54 @@ export function renderLockScreen(containerEl, navigate) {
     // 3. Normal Unlock Form View (with post-lockout reset option if expired)
     renderUnlockFormView(screen, status);
     containerEl.appendChild(screen);
+  }
+
+  function renderDeviceRevokedView(screen, meta) {
+    screen.innerHTML = `
+      <div class="lock-shield-badge" style="background: rgba(239, 68, 68, 0.15); color: var(--color-danger); border: 2px solid var(--color-danger);">
+        ${getIcon('shield', { size: 40, strokeWidth: 2.5 })}
+      </div>
+
+      <h1 class="lock-title" style="color: var(--color-danger); margin-top: var(--space-2);">Device Revoked</h1>
+      
+      <p class="lock-subtitle" style="color: var(--text-secondary); max-width: 320px; line-height: 1.5; margin: 0 auto;">
+        Access from this device was revoked by the vault owner. Its cloud access has been disabled and local keys cleared.
+      </p>
+
+      <div class="card" style="margin-top: var(--space-4); padding: var(--space-4); border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.06); text-align: left; font-size: 12px; color: var(--text-secondary); line-height: 1.5;">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: 4px;">Security Protection Active</strong>
+        The vault encryption keys were rotated. If you have recovered this device, you must re-enroll it as a new trusted device.
+      </div>
+
+      <div style="margin-top: var(--space-6); width: 100%; display: flex; flex-direction: column; gap: var(--space-3);">
+        <button type="button" class="btn btn-primary re-enroll-btn" style="width: 100%; height: 48px; font-weight: 600;">
+          Re-enroll as New Trusted Device
+        </button>
+      </div>
+    `;
+
+    screen.querySelector('.re-enroll-btn')?.addEventListener('click', async () => {
+      try {
+        const { signOutCloud } = await import('../services/cloud-auth.js');
+        await signOutCloud().catch(() => {});
+      } catch (e) {}
+
+      const { rotateDeviceId } = await import('../crypto/device-identity.js');
+      rotateDeviceId();
+
+      if (meta) {
+        meta.isRevoked = false;
+        meta.revokedAt = null;
+        meta.cloudLinked = false;
+        meta.encryptedVEK = null;
+        await setVaultMeta(meta);
+      }
+      navigate('onboarding');
+    });
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('vaultguard:device_revoked', () => render(), { once: true });
   }
 
   /**
@@ -166,16 +224,11 @@ export function renderLockScreen(containerEl, navigate) {
           ${useRecoveryKeyMode ? 'Unlock with Master Password instead' : 'Use recovery key instead'}
         </button>
 
-        ${status.canResetVault ? `
-          <div style="margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); text-align: center;">
-            <div style="font-size: 11.5px; color: var(--text-tertiary); margin-bottom: 8px;">
-              Can't remember your credentials after lockout?
-            </div>
-            <button type="button" class="btn btn-secondary reset-vault-btn" style="font-size: 12px; color: var(--color-danger); border-color: rgba(239, 68, 68, 0.4); width: 100%;">
-              ${getIcon('alertTriangle', { size: 14, color: 'var(--color-danger)' })} Reset Vault & Start Fresh
-            </button>
-          </div>
-        ` : ''}
+        <div style="margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); text-align: center;">
+          <button type="button" class="btn-text reset-vault-btn" style="font-size: 11.5px; color: var(--text-tertiary); background: none; border: none; cursor: pointer; text-decoration: underline;">
+            Forgot master password or want to start fresh? Reset Vault
+          </button>
+        </div>
       </form>
     `;
 
@@ -371,15 +424,15 @@ export function renderLockScreen(containerEl, navigate) {
           </div>
           <div>
             <h2 style="font-size: var(--font-base); font-weight: 700; color: var(--color-danger); margin: 0;">
-              Reset Vault & Start Fresh?
+              Reset Local Vault & Start Fresh?
             </h2>
-            <div style="font-size: 11px; color: var(--text-tertiary);">Permanent Data Destruction</div>
+            <div style="font-size: 11px; color: var(--text-tertiary);">Local Device Reset Only</div>
           </div>
         </div>
 
         <div style="background: rgba(239, 68, 68, 0.08); border-left: 3px solid var(--color-danger); padding: var(--space-3); border-radius: var(--radius-sm); font-size: 11.5px; color: var(--text-secondary); line-height: 1.5; margin-bottom: var(--space-3);">
-          <strong style="color: var(--color-danger);">WARNING:</strong> Resetting will <strong>permanently destroy</strong> your existing vault, all saved passwords, credit cards, secure notes, native AutoFill entries, and cryptographic keys.<br/><br/>
-          Because VaultGuard uses zero-knowledge encryption with no cloud backup, <strong>this action is completely irreversible</strong>.
+          <strong style="color: var(--color-danger);">LOCAL DELETION ONLY:</strong> Resetting will <strong>permanently erase locally saved vault entries</strong>, native AutoFill cache, and local encryption keys from this physical phone.<br/><br/>
+          <strong style="color: var(--color-success, #10b981);">Cloud Data Protected:</strong> This action <strong>will NOT delete your cloud account or any entries synced to the cloud</strong>. You will start with a fresh local vault, and you can sign back into your cloud account later at any time from Cloud Settings.
         </div>
 
         <div style="margin-bottom: var(--space-4);">
@@ -397,7 +450,7 @@ export function renderLockScreen(containerEl, navigate) {
         <div style="display: flex; gap: var(--space-2); justify-content: flex-end;">
           <button type="button" class="btn btn-secondary cancel-reset-btn">Cancel</button>
           <button type="button" class="btn btn-danger confirm-reset-btn" disabled style="background: var(--color-danger); color: #fff; opacity: 0.5;">
-            Delete Vault & Reset App
+            Delete Local Vault & Reset App
           </button>
         </div>
       </div>
@@ -429,11 +482,11 @@ export function renderLockScreen(containerEl, navigate) {
     btnConfirm.addEventListener('click', async () => {
       if (inputConfirm.value.trim() !== 'DELETE') return;
       btnConfirm.disabled = true;
-      btnConfirm.textContent = 'Destroying Vault...';
+      btnConfirm.textContent = 'Resetting Local Vault...';
 
       await executeDestructiveVaultReset();
       modal.remove();
-      showToast('Vault completely deleted. Starting fresh.', 'info');
+      showToast('Local vault deleted. Starting fresh on this device.', 'info');
       navigate('onboarding');
     });
 

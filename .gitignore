@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.local
+.env.*.local
 
 # Editor directories and files
 .vscode/*
@@ -23,5 +26,15 @@ dist-ssr
 *.sln
 *.sw?
 
-# Built application files
+# Built application files & signing secrets
 *.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+android/keystore.properties
+android/app/google-services.json
+
+# Scratch & local debug artifacts
+scratch/
+temp_*.db

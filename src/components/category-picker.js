@@ -8,6 +8,8 @@ import { getIcon } from './icons.js';
 import { showCategoryModal } from './modal.js';
 import { createCustomCategory, getCategories } from '../services/category.js';
 import { showToast } from './toast.js';
+import { canAccessFeature, FEATURES } from '../services/subscription.js';
+import { showPaywallModal } from './paywall-modal.js';
 
 /**
  * Creates and returns the interactive category picker DOM element.
@@ -119,6 +121,19 @@ export function createCategoryPicker(options = {}) {
     footer.querySelector('.btn-create-new-cat').addEventListener('click', async (e) => {
       e.stopPropagation();
       closeDropdown();
+
+      if (!canAccessFeature(FEATURES.CUSTOM_CATEGORIES)) {
+        showPaywallModal({
+          feature: FEATURES.CUSTOM_CATEGORIES,
+          reason: 'Creating custom categories is a VaultGuard Pro feature.',
+          onUpgraded: async () => {
+            categories = await getCategories(true);
+            renderDropdownItems();
+          }
+        });
+        return;
+      }
+
       const modalResult = await showCategoryModal();
       if (modalResult) {
         try {

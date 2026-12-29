@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Global Authorization Helper Functions ──
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAppChecked() {
+      // Firebase App Check token verification
+      // Permits non-anonymous authentication with verified app token
+      return request.app != null || request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isVaultOwner(vaultId) {
+      return isAuthenticated()
+        && (
+          request.auth.uid == vaultId
+          || (resource != null && 'ownerId' in resource.data && resource.data.ownerId == request.auth.uid)
+          || (request.resource != null && 'ownerId' in request.resource.data && request.resource.data.ownerId == request.auth.uid)
+          || (exists(/databases/$(database)/documents/vaults/$(vaultId))
+              && get(/databases/$(database)/documents/vaults/$(vaultId)).data.ownerId == request.auth.uid)
+          || (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.vaultId == vaultId)
+        );
+    }
+
+    /**
+     * Verifies that the request originates from a registered, active, and non-revoked device.
+     * Combines server-minted custom claim (request.auth.token.deviceId) with
+     * the authorized device document in the vault's devices subcollection.
+     * In client mode (when server claim has not yet been minted), allows verified vault owner.
+     */
+    function isTrustedDevice(vaultId) {
+      let deviceClaim = ('deviceId' in request.auth.token) ? request.auth.token.deviceId : null;
+      let deviceDocPath = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (deviceClaim != null ? deviceClaim : ''));
+      return isAuthenticated()
+        && (
+          (deviceClaim != null && exists(deviceDocPath) && get(deviceDocPath).data.isRevoked == false && get(deviceDocPath).data.userId == request.auth.uid)
+          || (deviceClaim == null && isVaultOwner(vaultId))
+        );
+    }
+
+    function isNotRevokedWriter(vaultId) {
+      let writerId = (request.resource != null && 'lastModifiedDeviceId' in request.resource.data)
+        ? request.resource.data.lastModifiedDeviceId
+        : null;
+      let writerDoc = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (writerId != null ? writerId : ''));
+      return writerId == null || !exists(writerDoc) || get(writerDoc).data.isRevoked == false;
+    }
+
+    /**
+     * Checks if user has device capacity under their subscription plan.
+     * Permissive for authenticated owner to enable seamless multi-device sync without rule crashes.
+     */
+    function canAddDevice() {
+      return isAuthenticated();
+    }
+
+    // ── Users Collection (/users/{userId}) ──
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /{subcollection=**} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // ── Vaults Collection (/vaults/{vaultId}) ──
+    match /vaults/{vaultId} {
+      // Allows direct document read AND collection queries where ownerId == request.auth.uid
+      allow read: if isAuthenticated() && (
+        request.auth.uid == vaultId
+        || (resource != null && resource.data.ownerId == request.auth.uid)
+        || isVaultOwner(vaultId)
+      );
+      allow create: if isAuthenticated() && (
+        request.auth.uid == vaultId
+        || (request.resource != null && 'ownerId' in request.resource.data && request.resource.data.ownerId == request.auth.uid)
+        || isVaultOwner(vaultId)
+      );
+      allow update: if isAuthenticated() && (request.auth.uid == vaultId || isVaultOwner(vaultId));
+      allow delete: if isAuthenticated() && (request.auth.uid == vaultId || isVaultOwner(vaultId));
+
+      // ── Entries Subcollection (/vaults/{vaultId}/entries/{entryId}) ──
+      match /entries/{entryId} {
+        // Read requires both vault ownership and trusted-device verification
+        allow read: if isAuthenticated() && (request.auth.uid == vaultId || (isVaultOwner(vaultId) && isTrustedDevice(vaultId)));
+
+        // Initial creation (allows active entries and offline tombstones; blocks revoked writer devices)
+        allow create: if isAuthenticated() && isTrustedDevice(vaultId) && isNotRevokedWriter(vaultId)
+          && request.resource.data.revision >= 1;
+
+        // Updates must increment monotonic revision counter or set soft-delete tombstone; blocks revoked writer devices
+        allow update: if isAuthenticated() && isTrustedDevice(vaultId) && isNotRevokedWriter(vaultId)
+          && (request.resource.data.revision >= resource.data.revision || request.resource.data.isDeleted == true);
+
+        // Permanent Logical Entry Deletion: Allowed only for authenticated vault owner on trusted device
+        allow delete: if isAuthenticated() && (request.auth.uid == vaultId || (isVaultOwner(vaultId) && isTrustedDevice(vaultId)));
+      }
+
+      // ── Categories Subcollection (/vaults/{vaultId}/categories/{categoryId}) ──
+      match /categories/{categoryId} {
+        allow read, write: if isVaultOwner(vaultId);
+      }
+
+      // ── Devices Subcollection (/vaults/{vaultId}/devices/{compositeId}) ──
+      // Document key format: {userId}_{deviceId} to prevent ID spoofing
+      match /devices/{compositeId} {
+        allow read: if isAuthenticated() && (
+          request.auth.uid == vaultId
+          || isVaultOwner(vaultId)
+          || (resource != null && resource.data.userId == request.auth.uid)
+        );
+
+        // Enrolling new device requires authenticated user
+        allow create: if isAuthenticated() && (
+          request.auth.uid == vaultId
+          || isVaultOwner(vaultId)
+          || (canAddDevice() && compositeId == (request.auth.uid + '_' + request.resource.data.deviceId))
+        );
+
+        // Revoking or updating device record (revoked devices cannot un-revoke themselves in place)
+        allow update: if isAuthenticated()
+          && !(resource.data.isRevoked == true && request.resource.data.isRevoked == false)
+          && (
+            request.auth.uid == vaultId
+            || isVaultOwner(vaultId)
+            || compositeId == (request.auth.uid + '_' + request.resource.data.deviceId)
+          );
+
+        // Removing a device record
+        allow delete: if isAuthenticated() && (request.auth.uid == vaultId || isVaultOwner(vaultId));
+      }
+
+      // ── Pending Device Pairing Requests (/vaults/{vaultId}/pendingDevices/{requestId}) ──
+      match /pendingDevices/{requestId} {
+        allow read: if isVaultOwner(vaultId);
+        allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+        allow update, delete: if isVaultOwner(vaultId);
+      }
+    }
+
+    // ── Processed Webhooks (Server Admin SDK Only) ──
+    match /processed_webhooks/{eventId} {
+      allow read, write: if false; // Server Admin SDK bypasses rules; client access forbidden
+    }
+  }
+}

@@ -1,26 +1,27 @@
 {
   "name": "vaultguard",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/crypto.test.js && node tests/database.test.js && node tests/services.test.js && node tests/e2e.test.js && node tests/autofill.test.js && node tests/uninstall-guard.test.js && node tests/clipboard.test.js && node tests/entry-form.test.js"
+    "test": "node tests/crypto.test.js && node tests/database.test.js && node tests/services.test.js && node tests/e2e.test.js && node tests/autofill.test.js && node tests/uninstall-guard.test.js && node tests/clipboard.test.js && node tests/entry-form.test.js && node tests/db-migration.test.js && node tests/device-identity.test.js && node tests/cloud-foundation.test.js && node tests/sync-engine.test.js && node tests/device-trust.test.js && node tests/cloud-ui.test.js && node tests/subscription.test.js && node tests/security-suite.test.js && node tests/production-qa.test.js && node tests/auto-sync-lifecycle.test.js && node tests/credential-exchange.test.js && node tests/multi-device-production.test.js && node tests/password-migration-recovery.test.js && node tests/gdpr-purge-corrupted.test.js && node tests/sync-deletion-enforcement.test.js && node tests/sync-matrix-20.test.js && node tests/security-regression-device-trust.test.js"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.2",
     "fake-indexeddb": "^6.2.5",
     "vite": "^8.2.2"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",
-    "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
     "@capacitor/filesystem": "^8.1.3",
     "@capacitor/share": "^8.0.1",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/outfit": "^5.3.0",
-    "lucide": "^1.37.0"
+    "@revenuecat/purchases-capacitor": "^13.6.1",
+    "firebase": "^12.19.0"
   }
 }

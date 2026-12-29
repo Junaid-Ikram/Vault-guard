@@ -8,11 +8,17 @@
  */
 
 import { getIcon } from '../components/icons.js';
-import { createVault } from '../services/vault.js';
+import { createVault, setVaultUnlockedState } from '../services/vault.js';
 import { renderStrengthMeter } from '../components/strength-meter.js';
 import { showToast } from '../components/toast.js';
-import { importVaultBackup } from '../services/backup.js';
+import { importVaultBackup, downloadTextFile } from '../services/backup.js';
 import { copySensitiveText } from '../services/clipboard.js';
+import { signInWithEmail, formatFirebaseAuthError } from '../services/cloud-auth.js';
+import { enrollDeviceWithMasterPassword } from '../services/device-trust.js';
+import { showPaywallModal } from '../components/paywall-modal.js';
+import { isFirebaseConfigured } from '../services/firebase-config.js';
+import { showFirebaseConfigModal } from '../components/firebase-config-modal.js';
+import { showLegalModal } from '../services/legal.js';
 
 /**
  * Renders the Onboarding Flow.
@@ -40,6 +46,8 @@ export function renderOnboarding(containerEl, navigate) {
       renderRecoveryKeyStep(card);
     } else if (currentStep === 'restore_backup') {
       renderRestoreBackupStep(card);
+    } else if (currentStep === 'sync_cloud_vault') {
+      renderSyncCloudVaultStep(card);
     }
 
     screen.appendChild(card);
@@ -120,6 +128,9 @@ export function renderOnboarding(containerEl, navigate) {
         <button type="button" class="btn btn-primary create-vault-btn" style="width: 100%; height: 50px; font-size: var(--font-md);">
           Create New Vault
         </button>
+        <button type="button" class="btn btn-secondary sync-cloud-vault-btn" style="width: 100%; height: 46px; display: flex; align-items: center; justify-content: center; gap: 8px;">
+          ${getIcon('cloud', { size: 18 })} Sign in to Existing Vault
+        </button>
         <button type="button" class="btn btn-secondary restore-backup-btn" style="width: 100%; height: 46px;">
           Restore from Backup
         </button>
@@ -175,6 +186,12 @@ export function renderOnboarding(containerEl, navigate) {
       render();
     });
 
+    card.querySelector('.sync-cloud-vault-btn').addEventListener('click', () => {
+      if (!validateTos()) return;
+      currentStep = 'sync_cloud_vault';
+      render();
+    });
+
     card.querySelector('.restore-backup-btn').addEventListener('click', () => {
       if (!validateTos()) return;
       currentStep = 'restore_backup';
@@ -183,12 +200,7 @@ export function renderOnboarding(containerEl, navigate) {
   }
 
   function showTosOrPrivacyModal(type) {
-    const title = type === 'terms' ? 'Terms of Service' : 'Privacy Policy';
-    const content = type === 'terms'
-      ? `By using VaultGuard, you agree to the following terms:\n\n• 100% Offline & Private: All your passwords, logins, and private notes are saved only on this device. VaultGuard does not run cloud servers or hold copies of your data.\n• Master Password Responsibility: You are solely responsible for remembering your master password and keeping your recovery key safe. VaultGuard cannot recover or reset your password if lost.\n• Autofill & System Permissions: To enable automatic password filling and auto-saving, you agree to grant Android autofill permissions and set VaultGuard as default provider in Settings.\n• Safe & Personal Use: VaultGuard is provided free of charge for personal password security and is provided as-is without warranty.\n• Security First: You may not use VaultGuard for any unlawful activities or unauthorized access to third-party accounts.`
-      : `Your privacy is our highest priority:\n\n• Zero Data Collection: We never collect, track, store, or sell any personal data, email addresses, or usage information.\n• Stored Strictly on Your Device: Your passwords, notes, and credentials never leave your phone. No cloud syncing or external servers are used.\n• No Trackers or Ads: VaultGuard contains zero ads, zero analytics SDKs, and zero telemetry tracking code.\n• Complete Local Encryption: All encryption keys and master secrets stay securely on your hardware. VaultGuard developers have zero access to your vault.\n• Full User Control: You can export your encrypted backup, change your settings, or wipe your vault completely at any time.`;
-
-    showTosModal(title, content);
+    showLegalModal(type);
   }
 
   function showTosModal(title, content) {
@@ -466,18 +478,17 @@ export function renderOnboarding(containerEl, navigate) {
       }
     });
 
-    downloadBtn.addEventListener('click', () => {
+    downloadBtn.addEventListener('click', async () => {
       const content = `VAULTGUARD RECOVERY KEY\n====================\n\nKey: ${generatedRecoveryKey}\nCreated: ${new Date().toISOString()}\n\nIMPORTANT: Keep this file secure and offline. It can be used to unlock your VaultGuard vault if you forget your master password.`;
-      const blob = new Blob([content], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `vaultguard-recovery-key-${new Date().toISOString().slice(0, 10)}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Recovery key downloaded', 'success');
+      const filename = `vaultguard-recovery-key-${new Date().toISOString().slice(0, 10)}.txt`;
+      try {
+        const res = await downloadTextFile(filename, content, 'VaultGuard Recovery Key');
+        if (!res?.cancelled) {
+          showToast('Recovery key file saved', 'success');
+        }
+      } catch (err) {
+        showToast('Could not save recovery key file', 'error');
+      }
     });
 
     checkbox.addEventListener('change', () => {
@@ -672,6 +683,347 @@ export function renderOnboarding(containerEl, navigate) {
         errorMsg.textContent = err.message || 'Failed to restore backup';
         submitBtn.disabled = false;
         submitBtn.textContent = 'Decrypt & Restore Vault';
+      }
+    });
+  }
+
+  function renderSyncCloudVaultStep(card) {
+    const configured = isFirebaseConfigured();
+    let isRecoveryMode = false;
+    let isCustomLocalPassword = false;
+
+    card.innerHTML = `
+      <div class="onboarding-header" style="text-align: center; margin-bottom: var(--space-4);">
+        <div style="width: 52px; height: 52px; border-radius: 50%; background: rgba(99, 102, 241, 0.12); color: var(--accent-primary, #818cf8); display: flex; align-items: center; justify-content: center; margin: 0 auto var(--space-3);">
+          ${getIcon('cloud', { size: 28 })}
+        </div>
+        <h2 style="font-size: var(--font-xl, 20px); font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">
+          Sign in to Existing Vault
+        </h2>
+        <p style="font-size: var(--font-sm, 13px); color: var(--text-secondary); max-width: 320px; margin: 0 auto; line-height: 1.5;">
+          Sign in with your cloud account to locate your vault, then unlock it with your existing Master Password or 24-Word Recovery Key.
+        </p>
+      </div>
+
+      ${!configured ? `
+        <div class="card" style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 12px; padding: 12px; margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-start;">
+          <span style="color: #f59e0b; margin-top: 2px;">${getIcon('alertTriangle', { size: 18 })}</span>
+          <div style="flex: 1; font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
+            <strong style="color: #f59e0b; display: block; margin-bottom: 2px;">Firebase Setup Needed</strong>
+            Tap below to connect your Firebase project configuration.
+            <button type="button" class="btn btn-secondary setup-fb-onboarding-btn" style="width: 100%; margin-top: 8px; height: 34px; font-size: 11px; justify-content: center;">
+              Configure Firebase Project
+            </button>
+          </div>
+        </div>
+      ` : ''}
+
+      <form class="sync-cloud-form" style="display: flex; flex-direction: column; gap: var(--space-3, 12px); width: 100%;">
+        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-primary, #818cf8);">
+          1. Cloud Account (Sync & Identity)
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="sync-email">Cloud Account Email</label>
+          <input type="email" id="sync-email" class="form-input" placeholder="you@example.com" autocomplete="email" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="sync-cloud-password">Cloud Account Password</label>
+          <div style="position: relative;">
+            <input type="password" id="sync-cloud-password" class="form-input" placeholder="••••••••••••" autocomplete="current-password" required style="padding-right: 40px;" />
+            <button type="button" class="btn-icon toggle-cloud-pw" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%);" aria-label="Toggle password">
+              ${getIcon('eye', { size: 18 })}
+            </button>
+          </div>
+        </div>
+
+        <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-primary, #818cf8); margin-top: 6px;">
+          2. Unlock Existing Vault
+        </div>
+
+        <!-- Auth Method Selector: Password vs Recovery Key -->
+        <div style="display: flex; gap: 4px; background: var(--bg-hover, rgba(0, 0, 0, 0.04)); border: 1px solid var(--border-subtle); padding: 4px; border-radius: var(--radius-md, 10px);">
+          <button type="button" class="auth-method-tab auth-tab-password active" style="flex: 1; padding: 8px 6px; border: none; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-sm); cursor: pointer; transition: all var(--duration-fast, 150ms) ease;">
+            Master Password
+          </button>
+          <button type="button" class="auth-method-tab auth-tab-recovery" style="flex: 1; padding: 8px 6px; border: none; border-radius: 8px; font-size: 12px; font-weight: 500; background: transparent; color: var(--text-secondary); box-shadow: none; cursor: pointer; transition: all var(--duration-fast, 150ms) ease;">
+            Recovery Key
+          </button>
+        </div>
+
+        <!-- Master Password Input Pane -->
+        <div class="pane-master-pw form-group">
+          <label class="form-label" for="sync-master-password">Existing Master Password</label>
+          <div style="position: relative;">
+            <input type="password" id="sync-master-password" class="form-input" placeholder="Enter existing Master Password" autocomplete="off" style="padding-right: 40px;" />
+            <button type="button" class="btn-icon toggle-master-pw" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--text-secondary);" aria-label="Toggle master password">
+              ${getIcon('eye', { size: 18 })}
+            </button>
+          </div>
+          <span style="font-size: 11px; color: var(--text-tertiary, #64748b); margin-top: 4px; display: block;">
+            Zero-knowledge: Unwraps your vault key directly on this hardware.
+          </span>
+        </div>
+
+        <!-- Recovery Key Input Pane -->
+        <div class="pane-recovery-key form-group" style="display: none;">
+          <label class="form-label" for="sync-recovery-key">24-Word Recovery Key</label>
+          <textarea id="sync-recovery-key" class="form-input" placeholder="Enter your 24 emergency recovery words separated by spaces..." rows="3" style="resize: vertical; font-family: monospace; font-size: 12px;"></textarea>
+          <span style="font-size: 11px; color: var(--text-tertiary, #64748b); margin-top: 4px; display: block;">
+            Rate-protected emergency recovery (max 3 failed attempts).
+          </span>
+        </div>
+
+        <!-- Custom Local Password Accordion / Option -->
+        <div style="margin-top: 4px; border-top: 1px solid var(--border-subtle); padding-top: 12px;">
+          <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; color: var(--text-primary); user-select: none;">
+            <input type="checkbox" id="sync-custom-pw-toggle" style="width: 18px; height: 18px; accent-color: var(--accent-primary); cursor: pointer;" />
+            <span>Set a different Master Password for this device</span>
+          </label>
+        </div>
+
+        <div class="pane-custom-device-pw" style="display: none; flex-direction: column; gap: 10px; padding: 12px; background: var(--bg-hover); border-radius: 10px; border: 1px solid var(--border-subtle); margin-top: 8px;">
+          <div class="form-group" style="margin: 0;">
+            <label class="form-label" for="sync-device-password" style="font-size: 11px;">New Master Password for this Device</label>
+            <input type="password" id="sync-device-password" class="form-input" placeholder="Create local password" autocomplete="new-password" />
+          </div>
+          <div class="form-group" style="margin: 0;">
+            <label class="form-label" for="sync-device-password-confirm" style="font-size: 11px;">Confirm Password</label>
+            <input type="password" id="sync-device-password-confirm" class="form-input" placeholder="Confirm local password" autocomplete="new-password" />
+          </div>
+        </div>
+
+        <div class="sync-error-box" style="display: none; padding: 10px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #f87171; font-size: 12px; line-height: 1.4;"></div>
+
+        <div style="display: flex; flex-direction: column; gap: var(--space-2, 8px); margin-top: var(--space-2, 8px);">
+          <button type="submit" class="btn btn-primary submit-sync-btn" style="width: 100%; height: 48px; font-weight: 600; justify-content: center;">
+            Authenticate & Sync Vault
+          </button>
+          <button type="button" class="btn btn-ghost cancel-sync-btn" style="width: 100%; height: 40px; justify-content: center; color: var(--text-secondary);">
+            Back to Welcome
+          </button>
+        </div>
+      </form>
+    `;
+
+    if (!configured) {
+      card.querySelector('.setup-fb-onboarding-btn')?.addEventListener('click', () => {
+        showFirebaseConfigModal({
+          onSaved: () => render(),
+        });
+      });
+    }
+
+    const form = card.querySelector('.sync-cloud-form');
+    const emailInput = card.querySelector('#sync-email');
+    const cloudPwInput = card.querySelector('#sync-cloud-password');
+    const masterPwInput = card.querySelector('#sync-master-password');
+    const recoveryKeyInput = card.querySelector('#sync-recovery-key');
+    const customPwToggle = card.querySelector('#sync-custom-pw-toggle');
+    const customDevicePwPane = card.querySelector('.pane-custom-device-pw');
+    const devicePwInput = card.querySelector('#sync-device-password');
+    const devicePwConfirmInput = card.querySelector('#sync-device-password-confirm');
+    const toggleCloudPwBtn = card.querySelector('.toggle-cloud-pw');
+    const toggleMasterPwBtn = card.querySelector('.toggle-master-pw');
+    const tabPassword = card.querySelector('.auth-tab-password');
+    const tabRecovery = card.querySelector('.auth-tab-recovery');
+    const paneMasterPw = card.querySelector('.pane-master-pw');
+    const paneRecoveryKey = card.querySelector('.pane-recovery-key');
+    const errorBox = card.querySelector('.sync-error-box');
+    const submitBtn = card.querySelector('.submit-sync-btn');
+    const cancelBtn = card.querySelector('.cancel-sync-btn');
+
+    // Method tab switching
+    tabPassword.addEventListener('click', () => {
+      isRecoveryMode = false;
+      tabPassword.classList?.add?.('active');
+      tabRecovery.classList?.remove?.('active');
+      tabPassword.style.background = 'var(--bg-elevated)';
+      tabPassword.style.color = 'var(--text-primary)';
+      tabPassword.style.fontWeight = '600';
+      tabPassword.style.boxShadow = 'var(--shadow-sm)';
+      tabRecovery.style.background = 'transparent';
+      tabRecovery.style.color = 'var(--text-secondary)';
+      tabRecovery.style.fontWeight = '500';
+      tabRecovery.style.boxShadow = 'none';
+      paneMasterPw.style.display = 'block';
+      paneRecoveryKey.style.display = 'none';
+    });
+
+    tabRecovery.addEventListener('click', () => {
+      isRecoveryMode = true;
+      tabRecovery.classList?.add?.('active');
+      tabPassword.classList?.remove?.('active');
+      tabRecovery.style.background = 'var(--bg-elevated)';
+      tabRecovery.style.color = 'var(--text-primary)';
+      tabRecovery.style.fontWeight = '600';
+      tabRecovery.style.boxShadow = 'var(--shadow-sm)';
+      tabPassword.style.background = 'transparent';
+      tabPassword.style.color = 'var(--text-secondary)';
+      tabPassword.style.fontWeight = '500';
+      tabPassword.style.boxShadow = 'none';
+      paneRecoveryKey.style.display = 'block';
+      paneMasterPw.style.display = 'none';
+    });
+
+    // Custom local password toggle
+    customPwToggle.addEventListener('change', () => {
+      isCustomLocalPassword = customPwToggle.checked;
+      customDevicePwPane.style.display = isCustomLocalPassword ? 'flex' : 'none';
+      if (isCustomLocalPassword) {
+        devicePwInput.focus();
+      }
+    });
+
+    toggleCloudPwBtn.addEventListener('click', () => {
+      const isPw = cloudPwInput.type === 'password';
+      cloudPwInput.type = isPw ? 'text' : 'password';
+      toggleCloudPwBtn.innerHTML = getIcon(isPw ? 'eyeOff' : 'eye', { size: 18 });
+    });
+
+    toggleMasterPwBtn.addEventListener('click', () => {
+      const isPw = masterPwInput.type === 'password';
+      masterPwInput.type = isPw ? 'text' : 'password';
+      toggleMasterPwBtn.innerHTML = getIcon(isPw ? 'eyeOff' : 'eye', { size: 18 });
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      currentStep = 'welcome';
+      render();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = emailInput.value.trim();
+      const cloudPassword = cloudPwInput.value;
+      const authPassword = masterPwInput.value;
+      const recoveryKey = recoveryKeyInput.value.trim();
+
+      if (!email || !cloudPassword) {
+        errorBox.textContent = 'Please enter your cloud account email and password';
+        errorBox.style.display = 'block';
+        return;
+      }
+
+      if (!isRecoveryMode && !authPassword) {
+        errorBox.textContent = 'Please enter your existing Master Password';
+        errorBox.style.display = 'block';
+        return;
+      }
+
+      if (isRecoveryMode && !recoveryKey) {
+        errorBox.textContent = 'Please enter your 24-word recovery key';
+        errorBox.style.display = 'block';
+        return;
+      }
+
+      // Determine local device password (PW_B)
+      let deviceMasterPassword = authPassword;
+      if (isCustomLocalPassword || isRecoveryMode) {
+        const customPw = devicePwInput.value;
+        const confirmPw = devicePwConfirmInput.value;
+
+        if (isRecoveryMode && !customPw) {
+          // If using recovery key, user must establish a password for this device
+          customPwToggle.checked = true;
+          isCustomLocalPassword = true;
+          customDevicePwPane.style.display = 'flex';
+          errorBox.textContent = 'Please create a Master Password to protect this device';
+          errorBox.style.display = 'block';
+          devicePwInput.focus();
+          return;
+        }
+
+        if (isCustomLocalPassword) {
+          if (!customPw || customPw.length < 8) {
+            errorBox.textContent = 'Device Master Password must be at least 8 characters long';
+            errorBox.style.display = 'block';
+            return;
+          }
+          if (customPw !== confirmPw) {
+            errorBox.textContent = 'Device Master Passwords do not match';
+            errorBox.style.display = 'block';
+            return;
+          }
+          deviceMasterPassword = customPw;
+        }
+      }
+
+      if (!isFirebaseConfigured()) {
+        showFirebaseConfigModal({
+          onSaved: () => render(),
+        });
+        return;
+      }
+
+      errorBox.textContent = '';
+      errorBox.style.display = 'none';
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Authenticating Cloud Identity...';
+
+      try {
+        await signInWithEmail(email, cloudPassword);
+        submitBtn.textContent = 'Unwrapping VEK & Enrolling Device...';
+
+        const enrollRes = await enrollDeviceWithMasterPassword({
+          masterPassword: deviceMasterPassword,
+          authPassword: isRecoveryMode ? null : authPassword,
+          recoveryKey: isRecoveryMode ? recoveryKey : null,
+          deviceName: 'Android Device',
+        });
+
+        submitBtn.textContent = 'Synchronizing Vault Entries...';
+        const { pullAllRemoteEntries } = await import('../services/sync-engine.js');
+        const pullRes = await pullAllRemoteEntries().catch((e) => {
+          console.warn('[Onboarding] Initial entry pull warning:', e.message);
+          return { pulled: 0 };
+        });
+
+        await setVaultUnlockedState(enrollRes.vek, deviceMasterPassword);
+        if (authPassword && authPassword !== deviceMasterPassword) {
+          try {
+            const { healAndVerifyAllEntries } = await import('../services/vault.js');
+            await healAndVerifyAllEntries(enrollRes.vek, deviceMasterPassword, authPassword);
+          } catch (e) {}
+        }
+        const count = pullRes?.pulled || 0;
+        showToast(count > 0
+          ? `Synchronized ${count} vault record${count === 1 ? '' : 's'} successfully!`
+          : 'Vault synchronized successfully!', 'success');
+        navigate('dashboard');
+      } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Authenticate & Sync Vault';
+
+        if (err.code === 'DEVICE_LIMIT_EXCEEDED') {
+          showPaywallModal({
+            userId: err.userId || null,
+            currentDeviceCount: err.currentCount || 1,
+            maxDevices: err.maxAllowed || 1,
+            onUpgradeComplete: () => {
+              render();
+            },
+            onDismiss: async () => {
+              try {
+                const { getSubscriptionStatus, PLANS } = await import('../services/subscription.js');
+                if (getSubscriptionStatus().plan !== PLANS.PRO) {
+                  const { signOutCloud } = await import('../services/cloud-auth.js');
+                  await signOutCloud().catch(() => {});
+                }
+              } catch (e) {}
+              render();
+            }
+          });
+          errorBox.textContent = err.message;
+          errorBox.style.display = 'block';
+        } else if (err.code === 'RECOVERY_RATE_LIMITED') {
+          errorBox.textContent = err.message;
+          errorBox.style.display = 'block';
+        } else {
+          errorBox.textContent = formatFirebaseAuthError(err);
+          errorBox.style.display = 'block';
+        }
       }
     });
   }

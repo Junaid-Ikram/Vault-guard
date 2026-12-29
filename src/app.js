@@ -13,12 +13,25 @@ import { renderVaultList } from './screens/vault-list.js';
 import { renderEntryDetail } from './screens/entry-detail.js';
 import { renderGenerator } from './screens/generator.js';
 import { renderSettings } from './screens/settings.js';
+import { renderCloudSettings } from './screens/cloud-settings.js';
+import { renderDeviceManagement } from './screens/device-management.js';
+import { renderSubscription } from './screens/subscription.js';
+import { initPurchases } from './services/subscription.js';
 import { dismissSplashScreen } from './components/splash-screen.js';
+import { startRemoteSyncListener, stopRemoteSyncListener, syncNow, initAutoSyncLifecycle, pullAllRemoteEntries } from './services/sync-engine.js';
+import { showDeviceApprovalModal } from './components/device-approval-modal.js';
+import { ensureCloudVaultAndDeviceProvisioned } from './services/device-trust.js';
+import { getFirebaseDb } from './services/firebase-config.js';
+import { isCloudSignedIn, waitForCloudAuthReady } from './services/cloud-auth.js';
+import { getVaultMeta } from './db/database.js';
+import { getDeviceId, initDeviceIdentity } from './crypto/device-identity.js';
+import { collection, onSnapshot } from 'firebase/firestore';
 
 let currentScreenId = 'dashboard';
 let currentScreenParams = {};
 let appRootEl = null;
 let lastKnownUnlockedState = null;
+let pairingUnsubscribe = null;
 
 const MAIN_TAB_SCREENS = new Set(['dashboard', 'vault-list', 'generator', 'settings']);
 
@@ -30,10 +43,20 @@ export async function initApp(rootElement) {
   const splashStartTime = Date.now();
   appRootEl = rootElement;
 
+  // 0. Initialize Hardware Device Identity (Android persistent ID), Cloud Auth readiness & Purchases SDK
+  await Promise.all([
+    initDeviceIdentity().catch(() => {}),
+    waitForCloudAuthReady().catch(() => {}),
+    initPurchases().catch(() => {}),
+  ]);
+
   // 1. Initialize Inactivity & Auto-lock Auth Guard
   initAuthGuard();
 
-  // 2. Load and apply initial theme
+  // 2. Initialize Automatic Background Sync Lifecycle
+  initAutoSyncLifecycle();
+
+  // 3. Load and apply initial theme
   const settings = await getVaultSettings();
   let activeTheme = settings?.theme;
   if (!activeTheme) {
@@ -55,17 +78,52 @@ export async function initApp(rootElement) {
     }
   } catch (e) {}
 
-  // 3. Subscribe to vault state changes (lock / unlock)
+  // 4. Subscribe to vault state changes (lock / unlock)
   subscribeVaultState(({ isUnlocked: unlocked }) => {
     if (lastKnownUnlockedState === unlocked) return;
     lastKnownUnlockedState = unlocked;
 
     if (!unlocked) {
+      // Stop remote sync listeners on lock
+      stopRemoteSyncListener();
+      if (pairingUnsubscribe) {
+        try { pairingUnsubscribe(); } catch (e) {}
+        pairingUnsubscribe = null;
+      }
+
       // Vault was locked -> go to lock screen unless already onboarding
       if (currentScreenId !== 'onboarding') {
         navigate('lock');
       }
     } else {
+      // Start background sync listener, queue drain, and pairing listener when unlocked ONLY if vault is cloud-linked
+      waitForCloudAuthReady().then(async () => {
+        const meta = await getVaultMeta();
+        if (meta?.cloudLinked && isCloudSignedIn()) {
+          ensureCloudVaultAndDeviceProvisioned()
+            .then(async () => {
+              await pullAllRemoteEntries().catch(() => {});
+              try {
+                const { healAndVerifyAllEntries, getActiveVEK } = await import('./services/vault.js');
+                const activeVek = getActiveVEK();
+                if (activeVek) await healAndVerifyAllEntries(activeVek).catch(() => {});
+              } catch (e) {}
+              syncNow().catch(() => {});
+              startPairingRequestListener().catch(() => {});
+            })
+            .catch(async () => {
+              await pullAllRemoteEntries().catch(() => {});
+              try {
+                const { healAndVerifyAllEntries, getActiveVEK } = await import('./services/vault.js');
+                const activeVek = getActiveVEK();
+                if (activeVek) await healAndVerifyAllEntries(activeVek).catch(() => {});
+              } catch (e) {}
+              syncNow().catch(() => {});
+              startPairingRequestListener().catch(() => {});
+            });
+        }
+      });
+
       // Vault was unlocked from lock screen
       if (currentScreenId === 'lock') {
         navigate('dashboard');
@@ -164,6 +222,18 @@ async function routeCurrentScreen() {
       await renderSettings(screenContainer, navigate);
       break;
 
+    case 'cloud-settings':
+      await renderCloudSettings(screenContainer, navigate);
+      break;
+
+    case 'device-management':
+      await renderDeviceManagement(screenContainer, navigate);
+      break;
+
+    case 'subscription':
+      await renderSubscription(screenContainer, navigate);
+      break;
+
     default:
       await renderDashboard(screenContainer, navigate);
       break;
@@ -177,3 +247,30 @@ async function routeCurrentScreen() {
     appRootEl.appendChild(navBar);
   }
 }
+
+async function startPairingRequestListener() {
+  if (pairingUnsubscribe) return;
+  const db = getFirebaseDb();
+  if (!db) return;
+
+  const meta = await getVaultMeta();
+  const vaultId = meta?.vaultId;
+  if (!vaultId) return;
+
+  const thisDeviceId = await getDeviceId();
+  const pendingColRef = collection(db, 'vaults', vaultId, 'pendingDevices');
+
+  pairingUnsubscribe = onSnapshot(pendingColRef, (snapshot) => {
+    for (const change of snapshot.docChanges()) {
+      if (change.type === 'added' || change.type === 'modified') {
+        const req = change.doc.data();
+        if (req && req.status === 'pending' && req.deviceId !== thisDeviceId) {
+          if (Date.now() <= new Date(req.expiresAt).getTime()) {
+            showDeviceApprovalModal(req).catch(() => {});
+          }
+        }
+      }
+    }
+  }, () => {});
+}
+

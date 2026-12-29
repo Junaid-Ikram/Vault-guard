@@ -6,7 +6,7 @@
  * Binds entry metadata (id, type, vault version, crypto version) into GCM AAD.
  */
 
-import { utf8Encode, utf8Decode } from './encoding.js';
+import { utf8Encode, utf8Decode, base64ToArrayBuffer, base64ToUint8Array } from './encoding.js';
 
 export const VAULT_FORMAT_VERSION = 1;
 export const CRYPTO_VERSION = 1;
@@ -69,7 +69,13 @@ export async function encryptEntry(entryData, vek, entryId, entryType) {
     throw new Error('Entry ID and type are required for authenticated encryption');
   }
 
-  const plaintextString = JSON.stringify(entryData);
+  // Ensure type is encapsulated inside encrypted payload for total cloud metadata privacy
+  const enrichedData = {
+    ...entryData,
+    type: entryData.type || entryType,
+  };
+
+  const plaintextString = JSON.stringify(enrichedData);
   const plaintextBytes = utf8Encode(plaintextString);
   const iv = generateIV();
   const aad = buildEntryAAD(entryId, entryType);
@@ -91,12 +97,14 @@ export async function encryptEntry(entryData, vek, entryId, entryType) {
 /**
  * Decrypts an entry's ciphertext using the VEK and verifies canonical AAD.
  * If either ciphertext or metadata has been tampered with, decryption fails.
+ * Resiliently handles Base64 strings, Uint8Arrays, and ArrayBuffers.
+ * If entryType is omitted or mismatched, probes canonical types with AES-GCM tag verification.
  * 
- * @param {ArrayBuffer|Uint8Array} ciphertext - Encrypted bytes
- * @param {ArrayBuffer|Uint8Array} iv - 12-byte IV
+ * @param {ArrayBuffer|Uint8Array|string} ciphertext - Encrypted bytes or Base64 string
+ * @param {ArrayBuffer|Uint8Array|string} iv - 12-byte IV or Base64 string
  * @param {CryptoKey} vek - In-memory Vault Encryption Key (AES-GCM)
  * @param {string} entryId - UUID of the entry
- * @param {string} entryType - Entry type
+ * @param {string} [entryType] - Entry type (optional; auto-probed if omitted or mismatched)
  * @returns {Promise<object>} Decrypted entry payload object
  */
 export async function decryptEntry(ciphertext, iv, vek, entryId, entryType) {
@@ -104,11 +112,43 @@ export async function decryptEntry(ciphertext, iv, vek, entryId, entryType) {
     throw new Error('VEK is required for decryption');
   }
 
-  const cipherBuffer = ciphertext instanceof Uint8Array ? ciphertext.buffer : ciphertext;
-  const ivBuffer = iv instanceof Uint8Array ? iv : new Uint8Array(iv);
-  const aad = buildEntryAAD(entryId, entryType);
+  // 1. Normalize ciphertext to ArrayBuffer (BufferSource)
+  let cipherBuffer;
+  if (typeof ciphertext === 'string') {
+    cipherBuffer = base64ToArrayBuffer(ciphertext);
+  } else if (ciphertext instanceof Uint8Array) {
+    cipherBuffer = ciphertext.buffer.slice(ciphertext.byteOffset, ciphertext.byteOffset + ciphertext.byteLength);
+  } else if (ciphertext instanceof ArrayBuffer) {
+    cipherBuffer = ciphertext;
+  } else if (Array.isArray(ciphertext) || (ciphertext && typeof ciphertext === 'object' && 'length' in ciphertext)) {
+    const u8 = new Uint8Array(ciphertext);
+    cipherBuffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+  } else if (ciphertext && typeof ciphertext === 'object' && ciphertext.data && Array.isArray(ciphertext.data)) {
+    const u8 = new Uint8Array(ciphertext.data);
+    cipherBuffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+  } else {
+    throw new Error('Invalid ciphertext format');
+  }
 
-  try {
+  // 2. Normalize IV to Uint8Array
+  let ivBuffer;
+  if (typeof iv === 'string') {
+    ivBuffer = base64ToUint8Array(iv);
+  } else if (iv instanceof Uint8Array) {
+    ivBuffer = iv;
+  } else if (iv instanceof ArrayBuffer) {
+    ivBuffer = new Uint8Array(iv);
+  } else if (Array.isArray(iv) || (iv && typeof iv === 'object' && 'length' in iv)) {
+    ivBuffer = new Uint8Array(iv);
+  } else if (iv && typeof iv === 'object' && iv.data && Array.isArray(iv.data)) {
+    ivBuffer = new Uint8Array(iv.data);
+  } else {
+    throw new Error('Invalid IV format');
+  }
+
+  // 3. If explicit entryType is provided, decrypt strictly with that AAD
+  if (entryType) {
+    const aad = buildEntryAAD(entryId, entryType);
     const decryptedBuffer = await crypto.subtle.decrypt(
       {
         name: 'AES-GCM',
@@ -121,10 +161,55 @@ export async function decryptEntry(ciphertext, iv, vek, entryId, entryType) {
     );
 
     const decryptedString = utf8Decode(decryptedBuffer);
-    return JSON.parse(decryptedString);
-  } catch (error) {
-    throw new Error('Failed to decrypt entry: data corrupted or tampered');
+    const parsed = JSON.parse(decryptedString);
+    if (!parsed.type) parsed.type = entryType;
+    return parsed;
   }
+
+  // 4. Candidate probe with AES-GCM authentication tag verification
+  const candidateTypes = ['login', 'note', 'secureNote', 'card', 'creditCard', 'identity'];
+  for (const candidate of candidateTypes) {
+    if (candidate === entryType) continue;
+    try {
+      const aad = buildEntryAAD(entryId, candidate);
+      const decryptedBuffer = await crypto.subtle.decrypt(
+        {
+          name: 'AES-GCM',
+          iv: ivBuffer,
+          additionalData: aad,
+          tagLength: 128,
+        },
+        vek,
+        cipherBuffer
+      );
+
+      const decryptedString = utf8Decode(decryptedBuffer);
+      const parsed = JSON.parse(decryptedString);
+      if (!parsed.type) parsed.type = candidate;
+      return parsed;
+    } catch (e) {
+      // Not this candidate AAD, continue probing
+    }
+  }
+
+  // 5. Fallback probe without additionalData in case entry was encrypted legacy-style
+  try {
+    const decryptedBuffer = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: ivBuffer,
+        tagLength: 128,
+      },
+      vek,
+      cipherBuffer
+    );
+    const decryptedString = utf8Decode(decryptedBuffer);
+    const parsed = JSON.parse(decryptedString);
+    if (!parsed.type) parsed.type = entryType || 'login';
+    return parsed;
+  } catch (e) {}
+
+  throw new Error('Failed to decrypt entry: data corrupted or tampered');
 }
 
 /**

@@ -12,7 +12,7 @@
 
 import { getIcon } from '../components/icons.js';
 import { lockVault, getVaultSettings, updateVaultSettings, updateMasterPassword, updateRecoveryKey, purgeAllEntries, isUninstallProtectionActive } from '../services/vault.js';
-import { wipeAllVaultData } from '../db/database.js';
+import { wipeAllVaultData, getVaultMeta } from '../db/database.js';
 import { getIndexStats, queryIndex } from '../services/search.js';
 import { exportVaultBackup, importVaultBackup, downloadBackupFile } from '../services/backup.js';
 import { showReauthModal, showConfirmModal, showChangePasswordModal, showRecoveryKeyModal, showPasswordPromptModal, showCategoryModal, showUninstallGuardModal, showImportBackupModal, showAutoSaveModal } from '../components/modal.js';
@@ -23,12 +23,17 @@ import {
   openNativeAutofillSettings,
   syncAllVaultCredentialsToNative,
   getPendingNativeAutoSaves,
-  importPendingAutoSave,
+  autoSaveCredential,
   resolveNativeAutoSave,
 } from '../services/autofill.js';
 import { executeAuthorizedUninstall, checkDeviceAdminStatus, requestDeviceAdminActivation, toggleUninstallProtection } from '../services/uninstall-guard.js';
 import { showToast } from '../components/toast.js';
 import { syncClipboardSettings } from '../services/clipboard.js';
+import { isCloudSignedIn, getCloudUserEmail } from '../services/cloud-auth.js';
+import { getGlobalSyncStatus } from '../services/sync-engine.js';
+import { getSubscriptionStatus, PLANS, isPremiumActive, isAnnualActive, canAccessFeature, FEATURES, refreshSubscriptionStatus } from '../services/subscription.js';
+import { showPaywallModal } from '../components/paywall-modal.js';
+import { showLegalModal } from '../services/legal.js';
 
 const THEMES = [
   { id: 'dark', name: 'Dark Indigo', bg: '#0c0b1a', accent: '#818cf8' },
@@ -41,6 +46,8 @@ const THEMES = [
   { id: 'emerald', name: 'Emerald', bg: '#0f170f', accent: '#34d399' },
   { id: 'sunset', name: 'Sunset', bg: '#1a100a', accent: '#fb923c' },
 ];
+
+let activeSettingsVisHandler = null;
 
 /**
  * Renders the Settings Screen.
@@ -224,6 +231,17 @@ export async function renderSettings(containerEl, navigate) {
   }
 
   categorySection.querySelector('.add-category-btn').addEventListener('click', async () => {
+    if (!canAccessFeature(FEATURES.CUSTOM_CATEGORIES)) {
+      showPaywallModal({
+        feature: FEATURES.CUSTOM_CATEGORIES,
+        reason: 'Creating custom categories is a VaultGuard Pro feature.',
+        onUpgraded: () => {
+          renderCategoriesManager();
+        }
+      });
+      return;
+    }
+
     const result = await showCategoryModal();
     if (result) {
       try {
@@ -238,6 +256,100 @@ export async function renderSettings(containerEl, navigate) {
 
   renderCategoriesManager();
   content.appendChild(categorySection);
+
+  // Cloud & Multi-Device Sync Section
+  const cloudSection = document.createElement('div');
+  const meta = await getVaultMeta().catch(() => null);
+  const isLinked = Boolean(meta?.cloudLinked && isCloudSignedIn());
+  const cloudEmail = getCloudUserEmail();
+  const syncStatus = getGlobalSyncStatus();
+  refreshSubscriptionStatus().catch(() => {});
+  const subStatus = getSubscriptionStatus();
+  const isPro = isPremiumActive() || subStatus.plan === PLANS.PRO;
+
+  cloudSection.innerHTML = `
+    <div class="section-header">
+      <span class="section-title">Cloud & Multi-Device Sync</span>
+    </div>
+    <div class="card" style="display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4);">
+      <button type="button" class="btn btn-secondary cloud-account-btn" style="justify-content: space-between; width: 100%;">
+        <div style="display: flex; align-items: center; gap: var(--space-3);">
+          <span style="color: var(--accent-primary);">${getIcon('cloud', { size: 18 })}</span>
+          <div style="text-align: left;">
+            <div style="font-weight: 600;">Cloud Synchronization</div>
+            <div style="font-size: var(--font-size-xs, 12px); color: var(--text-secondary);">
+              ${isLinked ? cloudEmail : 'Disconnected (Local Only)'}
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span style="
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            background: ${isLinked ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)'};
+            color: ${isLinked ? '#10b981' : '#f59e0b'};
+          ">${isLinked ? 'Connected' : 'Offline'}</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
+      </button>
+
+      ${isLinked ? `
+      <button type="button" class="btn btn-secondary trusted-devices-btn" style="justify-content: space-between; width: 100%;">
+        <div style="display: flex; align-items: center; gap: var(--space-3);">
+          <span style="color: var(--accent-primary);">${getIcon('smartphone', { size: 18 })}</span>
+          <div style="text-align: left;">
+            <div style="font-weight: 600;">Trusted Devices</div>
+            <div style="font-size: var(--font-size-xs, 12px); color: var(--text-secondary);">Manage paired devices & keys</div>
+          </div>
+        </div>
+        ${getIcon('chevronRight', { size: 16 })}
+      </button>
+      ` : ''}
+
+      <button type="button" class="btn btn-secondary subscription-btn" style="justify-content: space-between; width: 100%;">
+        <div style="display: flex; align-items: center; gap: var(--space-3);">
+          <span style="color: #c084fc;">${getIcon('sparkles', { size: 18, color: '#c084fc' })}</span>
+          <div style="text-align: left;">
+            <div style="font-weight: 600;">Subscription & Plans</div>
+            <div style="font-size: var(--font-size-xs, 12px); color: var(--text-secondary);">${isPro ? 'VaultGuard Pro (Active)' : 'Free Tier (1 Device)'}</div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: var(--space-2);">
+          <span style="
+            font-size: var(--font-size-xs, 11px);
+            padding: 2px 8px;
+            border-radius: 9999px;
+            font-weight: 600;
+            background: ${isPro ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255, 255, 255, 0.08)'};
+            color: ${isPro ? '#c084fc' : '#94a3b8'};
+          ">${isPro ? 'Pro' : 'Upgrade'}</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
+      </button>
+    </div>
+  `;
+
+  cloudSection.querySelector('.cloud-account-btn').addEventListener('click', () => {
+    navigate('cloud-settings');
+  });
+
+  const devicesBtn = cloudSection.querySelector('.trusted-devices-btn');
+  if (devicesBtn) {
+    devicesBtn.addEventListener('click', () => {
+      navigate('device-management');
+    });
+  }
+
+  const subBtn = cloudSection.querySelector('.subscription-btn');
+  if (subBtn) {
+    subBtn.addEventListener('click', () => {
+      navigate('subscription');
+    });
+  }
+
+  content.appendChild(cloudSection);
 
   // Security Operations Section
   const securitySection = document.createElement('div');
@@ -259,7 +371,21 @@ export async function renderSettings(containerEl, navigate) {
           <span style="color: var(--accent-primary);">${getIcon('refresh', { size: 18 })}</span>
           <span>Regenerate Recovery Key</span>
         </div>
-        ${getIcon('chevronRight', { size: 16 })}
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 10px; font-weight: 700; color: var(--accent-primary); background: rgba(99, 102, 241, 0.12); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(99, 102, 241, 0.25);">PRO</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
+      </button>
+
+      <button type="button" class="btn btn-secondary repair-entries-btn" style="justify-content: space-between; width: 100%;">
+        <div style="display: flex; align-items: center; gap: var(--space-3);">
+          <span style="color: #f59e0b;">${getIcon('shield', { size: 18 })}</span>
+          <span>Repair & Re-wrap Vault Entries</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 10px; font-weight: 700; color: var(--accent-primary); background: rgba(99, 102, 241, 0.12); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(99, 102, 241, 0.25);">PRO</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
       </button>
     </div>
   `;
@@ -315,14 +441,14 @@ export async function renderSettings(containerEl, navigate) {
           </div>
           <div class="pending-autosaves-list" style="display: flex; flex-direction: column; gap: var(--space-2);">
             ${pendingAutoSaves.map((item) => `
-              <div class="card" style="padding: var(--space-3); background: var(--bg-hover); display: flex; justify-content: space-between; align-items: center;" data-pending-id="${item.id}">
+              <div class="card" style="padding: var(--space-3); background: var(--bg-hover); display: flex; justify-content: space-between; align-items: center;" data-pending-id="${escapeHtml(String(item.id || ''))}">
                 <div>
-                  <div style="font-weight: var(--weight-semibold); font-size: var(--font-sm);">${item.domain || item.packageId || 'App Login'}</div>
-                  <div style="font-size: var(--font-xs); color: var(--text-tertiary);">${item.username || 'Captured login'}</div>
+                  <div style="font-weight: var(--weight-semibold); font-size: var(--font-sm);">${escapeHtml(String(item.domain || item.packageId || 'App Login'))}</div>
+                  <div style="font-size: var(--font-xs); color: var(--text-tertiary);">${escapeHtml(String(item.username || 'Captured login'))}</div>
                 </div>
                 <div style="display: flex; gap: var(--space-2);">
-                  <button type="button" class="btn btn-xs btn-primary confirm-pending-btn" data-id="${item.id}" style="padding: 4px 10px; font-size: 12px;">Save</button>
-                  <button type="button" class="btn btn-xs btn-secondary dismiss-pending-btn" data-id="${item.id}" style="padding: 4px 10px; font-size: 12px;">Dismiss</button>
+                  <button type="button" class="btn btn-xs btn-primary confirm-pending-btn" data-id="${escapeHtml(String(item.id || ''))}" style="padding: 4px 10px; font-size: 12px;">Save</button>
+                  <button type="button" class="btn btn-xs btn-secondary dismiss-pending-btn" data-id="${escapeHtml(String(item.id || ''))}" style="padding: 4px 10px; font-size: 12px;">Dismiss</button>
                 </div>
               </div>
             `).join('')}
@@ -446,7 +572,10 @@ export async function renderSettings(containerEl, navigate) {
           <span style="color: var(--color-success);">${getIcon('download', { size: 18 })}</span>
           <span>Export Encrypted Backup (.json)</span>
         </div>
-        ${getIcon('chevronRight', { size: 16 })}
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 10px; font-weight: 700; color: var(--accent-primary); background: rgba(99, 102, 241, 0.12); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(99, 102, 241, 0.25);">PRO</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
       </button>
 
       <button type="button" class="btn btn-secondary import-backup-btn" style="justify-content: space-between; width: 100%;">
@@ -454,7 +583,10 @@ export async function renderSettings(containerEl, navigate) {
           <span style="color: var(--accent-primary);">${getIcon('upload', { size: 18 })}</span>
           <span>Import / Restore Backup</span>
         </div>
-        ${getIcon('chevronRight', { size: 16 })}
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 10px; font-weight: 700; color: var(--accent-primary); background: rgba(99, 102, 241, 0.12); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(99, 102, 241, 0.25);">PRO</span>
+          ${getIcon('chevronRight', { size: 16 })}
+        </div>
       </button>
     </div>
   `;
@@ -464,12 +596,12 @@ export async function renderSettings(containerEl, navigate) {
   const aboutSection = document.createElement('div');
   aboutSection.innerHTML = `
     <div class="section-header">
-      <span class="section-title">About VaultGuard</span>
+      <span class="section-title">About VaultGuard-Password Manager</span>
     </div>
     <div class="card" style="padding: var(--space-4); font-size: var(--font-xs); color: var(--text-secondary); display: flex; flex-direction: column; gap: var(--space-2);">
       <div style="display: flex; justify-content: space-between;">
         <span>Application Version</span>
-        <span class="font-mono" style="color: var(--text-primary);">1.0.0</span>
+        <span class="font-mono" style="color: var(--text-primary);">1.3.0</span>
       </div>
       <div style="display: flex; justify-content: space-between;">
         <span>Vault Format</span>
@@ -483,9 +615,24 @@ export async function renderSettings(containerEl, navigate) {
         <span>Stored Records</span>
         <span class="font-mono" style="color: var(--text-primary);">${stats.totalCount} items</span>
       </div>
+      <div style="border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); margin-top: var(--space-1); display: flex; justify-content: space-between;">
+        <button type="button" class="btn-text view-terms-btn" style="color: var(--accent-primary); font-size: var(--font-xs); background: none; border: none; cursor: pointer; padding: 4px 0; text-decoration: underline;">
+          Terms of Service
+        </button>
+        <button type="button" class="btn-text view-privacy-btn" style="color: var(--accent-primary); font-size: var(--font-xs); background: none; border: none; cursor: pointer; padding: 4px 0; text-decoration: underline;">
+          Privacy Policy
+        </button>
+      </div>
     </div>
   `;
   content.appendChild(aboutSection);
+
+  aboutSection.querySelector('.view-terms-btn')?.addEventListener('click', () => {
+    showLegalModal('terms');
+  });
+  aboutSection.querySelector('.view-privacy-btn')?.addEventListener('click', () => {
+    showLegalModal('privacy');
+  });
 
   // Uninstall & Deletion Protection Section
   const isDeviceAdminActive = await checkDeviceAdminStatus();
@@ -502,7 +649,10 @@ export async function renderSettings(containerEl, navigate) {
             ${getIcon(isUninstallProtected ? 'shieldCheck' : 'alertTriangle', { size: 20 })}
           </div>
           <div>
-            <div style="font-weight: 600; font-size: var(--font-sm); color: var(--text-primary);">Android Uninstall Protection</div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span style="font-weight: 600; font-size: var(--font-sm); color: var(--text-primary);">Android Uninstall Protection</span>
+              <span style="font-size: 9.5px; font-weight: 800; color: #3b82f6; background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.3); padding: 1px 6px; border-radius: 9999px;">ANNUAL EXCLUSIVE</span>
+            </div>
             <div style="font-size: 11px; color: var(--text-tertiary);">Device Administrator Mode</div>
           </div>
         </div>
@@ -525,12 +675,29 @@ export async function renderSettings(containerEl, navigate) {
   content.appendChild(uninstallSection);
 
   // Danger Zone Section
+  const corruptedItems = queryIndex('').filter((i) => i.isCorrupted);
   const dangerSection = document.createElement('div');
   dangerSection.innerHTML = `
     <div class="section-header">
       <span class="section-title" style="color: var(--color-danger);">Danger Zone</span>
     </div>
     <div class="card" style="display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid rgba(239, 68, 68, 0.25);">
+      ${corruptedItems.length > 0 ? `
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); border-bottom: 1px solid rgba(239, 68, 68, 0.2); padding-bottom: var(--space-3);">
+          <div>
+            <div style="font-weight: var(--weight-semibold); font-size: var(--font-sm); color: #ef4444;">
+              Purge Corrupted Entries (${corruptedItems.length})
+            </div>
+            <div style="font-size: var(--font-xs); color: var(--text-secondary); margin-top: 2px;">
+              Permanently delete unreadable entries that failed decryption.
+            </div>
+          </div>
+          <button type="button" class="btn delete-corrupted-items-btn" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); font-size: var(--font-xs); padding: var(--space-2) var(--space-3); white-space: nowrap; flex-shrink: 0; display: flex; align-items: center; gap: 6px;">
+            ${getIcon('trash', { size: 14 })}
+            <span>Purge (${corruptedItems.length})</span>
+          </button>
+        </div>
+      ` : ''}
       <div style="display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);">
         <div>
           <div style="font-weight: var(--weight-semibold); font-size: var(--font-sm); color: var(--text-primary);">
@@ -610,6 +777,14 @@ export async function renderSettings(containerEl, navigate) {
 
   // Regenerate Recovery Key Flow
   securitySection.querySelector('.regen-recovery-btn').addEventListener('click', async () => {
+    if (!canAccessFeature(FEATURES.REGENERATE_RECOVERY_KEY)) {
+      showPaywallModal({
+        feature: FEATURES.REGENERATE_RECOVERY_KEY,
+        reason: 'Regenerating emergency recovery keys is a VaultGuard Pro feature.'
+      });
+      return;
+    }
+
     const verified = await showReauthModal('regenerate your vault recovery key');
     if (!verified) return;
 
@@ -631,8 +806,55 @@ export async function renderSettings(containerEl, navigate) {
     }
   });
 
+  // Repair & Re-wrap Entries Flow
+  securitySection.querySelector('.repair-entries-btn')?.addEventListener('click', async () => {
+    if (!canAccessFeature(FEATURES.REWRAP_ENTRIES)) {
+      showPaywallModal({
+        feature: FEATURES.REWRAP_ENTRIES,
+        reason: 'Repairing and re-wrapping vault entries is a VaultGuard Pro feature.'
+      });
+      return;
+    }
+
+    const verified = await showReauthModal('repair and re-wrap vault entries');
+    if (!verified) return;
+
+    const { healAndVerifyAllEntries, getActiveVEK } = await import('../services/vault.js');
+    const vek = getActiveVEK();
+    showToast('Scanning vault entries for candidate key recovery...', 'info');
+
+    const res1 = await healAndVerifyAllEntries(vek);
+    if (res1.healed > 0) {
+      showToast(`Successfully healed and re-wrapped ${res1.healed} entries!`, 'success');
+      return;
+    }
+
+    const prevPw = await showPasswordPromptModal({
+      title: 'Recover Vault Entries',
+      subtitle: 'Enter your previous Master Password to decrypt and re-wrap entries into your active vault:',
+      placeholder: 'Previous Master Password',
+      confirmText: 'Recover Entries',
+    });
+    if (prevPw) {
+      const res2 = await healAndVerifyAllEntries(vek, null, prevPw);
+      if (res2.healed > 0) {
+        showToast(`Successfully recovered and re-wrapped ${res2.healed} entries!`, 'success');
+      } else {
+        showToast('All entries are either healthy or could not be decrypted with this password.', 'info');
+      }
+    }
+  });
+
   // Export Backup Flow
   backupSection.querySelector('.export-backup-btn').addEventListener('click', async () => {
+    if (!canAccessFeature(FEATURES.ENCRYPTED_BACKUPS)) {
+      showPaywallModal({
+        feature: FEATURES.ENCRYPTED_BACKUPS,
+        reason: 'Exporting encrypted AEAD backups is a VaultGuard Pro feature.'
+      });
+      return;
+    }
+
     const verified = await showReauthModal('export an encrypted vault backup');
     if (!verified) return;
 
@@ -661,6 +883,14 @@ export async function renderSettings(containerEl, navigate) {
 
   // Import Backup Flow
   backupSection.querySelector('.import-backup-btn').addEventListener('click', async () => {
+    if (!canAccessFeature(FEATURES.ENCRYPTED_BACKUPS)) {
+      showPaywallModal({
+        feature: FEATURES.ENCRYPTED_BACKUPS,
+        reason: 'Importing encrypted AEAD backups is a VaultGuard Pro feature.'
+      });
+      return;
+    }
+
     const importData = await showImportBackupModal();
     if (!importData) return;
 
@@ -676,6 +906,29 @@ export async function renderSettings(containerEl, navigate) {
   });
 
   // Danger Zone Handlers
+  const purgeCorruptBtn = dangerSection.querySelector('.delete-corrupted-items-btn');
+  if (purgeCorruptBtn) {
+    purgeCorruptBtn.addEventListener('click', async () => {
+      const confirmPurge = await showConfirmModal({
+        title: 'Purge Corrupted Entries?',
+        message: 'This will permanently delete all unreadable entries that fail decryption. They will be removed from your device and the cloud vault forever.',
+        confirmText: 'Purge Corrupted',
+        cancelText: 'Cancel',
+        isDanger: true,
+      });
+      if (confirmPurge) {
+        try {
+          const { purgeAllCorruptedEntries } = await import('../services/vault.js');
+          const count = await purgeAllCorruptedEntries();
+          showToast(`Permanently purged ${count} corrupted entries`, 'success');
+          renderSettings(containerEl, navigate);
+        } catch (e) {
+          showToast(e.message || 'Failed to purge corrupted entries', 'error');
+        }
+      }
+    });
+  }
+
   dangerSection.querySelector('.delete-all-items-btn').addEventListener('click', async () => {
     const verified = await showReauthModal('delete all items in your vault');
     if (!verified) return;
@@ -690,7 +943,7 @@ export async function renderSettings(containerEl, navigate) {
     if (!confirmClear) return;
 
     try {
-      await purgeAllEntries();
+      await purgeAllEntries(true);
       showToast('All vault items deleted successfully', 'success');
       navigate('vault-list');
     } catch (err) {
@@ -810,6 +1063,24 @@ export async function renderSettings(containerEl, navigate) {
           showToast('Incorrect master password. Protection remains active.', 'error');
         }
       } else {
+        // Master Password Uninstall Protection is exclusive to Pro Annual
+        if (!canAccessFeature(FEATURES.UNINSTALL_PROTECTION)) {
+          showPaywallModal({
+            feature: FEATURES.UNINSTALL_PROTECTION,
+            requiredPlan: 'ANNUAL',
+            reason: 'Master Password Uninstall Protection (Android Device Administrator) is exclusive to the VaultGuard Pro Annual plan.',
+            onUpgraded: async () => {
+              try {
+                await toggleUninstallProtection(true);
+                const adminActive = await checkDeviceAdminStatus();
+                updateUninstallUI(true, adminActive);
+                showToast('Android Device Admin activated for Pro Annual!', 'success');
+              } catch (e) {}
+            }
+          });
+          return;
+        }
+
         try {
           await toggleUninstallProtection(true);
           const adminActive = await checkDeviceAdminStatus();
@@ -839,7 +1110,11 @@ export async function renderSettings(containerEl, navigate) {
       } catch (e) {}
     }
   };
-  document.addEventListener('visibilitychange', handleVisibilityChange);
+  if (activeSettingsVisHandler) {
+    document.removeEventListener('visibilitychange', activeSettingsVisHandler);
+  }
+  activeSettingsVisHandler = handleVisibilityChange;
+  document.addEventListener('visibilitychange', activeSettingsVisHandler);
 }
 
 function escapeHtml(str) {

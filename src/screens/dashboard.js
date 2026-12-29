@@ -15,7 +15,7 @@
 
 import { getIcon } from '../components/icons.js';
 import { getIndexStats, queryIndex } from '../services/search.js';
-import { lockVault, getActiveVEK, purgeDemoEntries } from '../services/vault.js';
+import { lockVault, getActiveVEK } from '../services/vault.js';
 import { createEntryCard } from '../components/entry-card.js';
 import { createSearchBar } from '../components/search-bar.js';
 import { createFAB } from '../components/fab.js';
@@ -25,6 +25,15 @@ import { getEntryById } from '../db/database.js';
 import { showToast } from '../components/toast.js';
 import { showCategoryModal, showAutoSaveModal } from '../components/modal.js';
 import { getPendingNativeAutoSaves, autoSaveCredential, resolveNativeAutoSave } from '../services/autofill.js';
+import { createSyncIndicator } from '../components/sync-indicator.js';
+
+let activeDashboardVisHandler = null;
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = String(str ?? '');
+  return div.innerHTML;
+}
 
 /**
  * Renders the Dashboard Screen.
@@ -33,15 +42,6 @@ import { getPendingNativeAutoSaves, autoSaveCredential, resolveNativeAutoSave } 
  * @param {(screenId: string, params?: object) => void} navigate 
  */
 export async function renderDashboard(containerEl, navigate) {
-  try {
-    const vek = getActiveVEK();
-    if (vek) {
-      await purgeDemoEntries(vek);
-    }
-  } catch (e) {
-    // vault might be locked or uninitialized
-  }
-
   const stats = getIndexStats();
   let activeTypeFilter = 'all';
   let activeSearchQuery = '';
@@ -62,10 +62,7 @@ export async function renderDashboard(containerEl, navigate) {
       <div class="header-titles">
         <div class="header-title-row">
           <span class="header-title-text">VaultGuard</span>
-          <span class="status-pill synced">
-            <span class="status-dot"></span>
-            Synced
-          </span>
+          <div id="dashboard-sync-indicator-container"></div>
         </div>
         <span class="header-subtitle-text">Personal Vault</span>
       </div>
@@ -76,6 +73,13 @@ export async function renderDashboard(containerEl, navigate) {
       </button>
     </div>
   `;
+
+  const syncIndicator = createSyncIndicator({
+    showLabel: true,
+    onNavigateCloud: () => navigate('cloud-settings'),
+  });
+  header.querySelector('#dashboard-sync-indicator-container').appendChild(syncIndicator);
+
   screen.appendChild(header);
 
   // Lock vault action
@@ -90,65 +94,85 @@ export async function renderDashboard(containerEl, navigate) {
   content.className = 'screen-container';
 
   // 2.0 Check for any newly captured logins from Android AutoSave
-  getPendingNativeAutoSaves().then((pending) => {
-    if (pending && pending.length > 0) {
-      const banner = document.createElement('div');
-      banner.className = 'card pending-capture-banner';
-      banner.style.cssText = 'background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(236, 72, 153, 0.12)); border: 1px solid var(--accent-primary); padding: var(--space-3); margin-bottom: var(--space-3); display: flex; justify-content: space-between; align-items: center; border-radius: var(--radius-lg);';
+  const checkAndRenderPendingAutoSaves = () => {
+    getPendingNativeAutoSaves().then((pending) => {
+      // Remove any existing banner first
+      const existingBanner = content.querySelector('.pending-capture-banner');
+      if (existingBanner) existingBanner.remove();
 
-      const first = pending[0];
-      const countText = pending.length > 1 ? ` (+${pending.length - 1} more)` : '';
-      const displayTitle = first.domain || first.packageId || 'App Login';
+      if (pending && pending.length > 0) {
+        const banner = document.createElement('div');
+        banner.className = 'card pending-capture-banner';
+        banner.style.cssText = 'background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(236, 72, 153, 0.12)); border: 1px solid var(--accent-primary); padding: var(--space-3); margin-bottom: var(--space-3); display: flex; justify-content: space-between; align-items: center; border-radius: var(--radius-lg);';
 
-      banner.innerHTML = `
-        <div style="display: flex; align-items: center; gap: var(--space-3);">
-          <div style="background: var(--accent-primary); color: #fff; width: 36px; height: 36px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-            ${getIcon('key', { size: 18, color: '#ffffff' })}
+        const first = pending[0];
+        const countText = pending.length > 1 ? ` (+${pending.length - 1} more)` : '';
+        const displayTitle = first.domain || first.packageId || 'App Login';
+
+        banner.innerHTML = `
+          <div style="display: flex; align-items: center; gap: var(--space-3);">
+            <div style="background: var(--accent-primary); color: #fff; width: 36px; height: 36px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+              ${getIcon('key', { size: 18, color: '#ffffff' })}
+            </div>
+            <div>
+              <div style="font-weight: var(--weight-bold); font-size: var(--font-sm); color: var(--text-primary);">New Login Captured${escapeHtml(countText)}</div>
+              <div style="font-size: var(--font-xs); color: var(--text-secondary);">${escapeHtml(first.username || displayTitle)}</div>
+            </div>
           </div>
-          <div>
-            <div style="font-weight: var(--weight-bold); font-size: var(--font-sm); color: var(--text-primary);">New Login Captured${countText}</div>
-            <div style="font-size: var(--font-xs); color: var(--text-secondary);">${first.username || displayTitle}</div>
+          <div style="display: flex; gap: var(--space-2);">
+            <button type="button" class="btn btn-xs btn-primary review-captured-btn" style="padding: 4px 10px; font-size: 12px; background: linear-gradient(135deg, var(--accent-primary), #ec4899); border: none;">Save</button>
+            <button type="button" class="btn btn-xs btn-secondary dismiss-captured-btn" style="padding: 4px 10px; font-size: 12px;">Dismiss</button>
           </div>
-        </div>
-        <div style="display: flex; gap: var(--space-2);">
-          <button type="button" class="btn btn-xs btn-primary review-captured-btn" style="padding: 4px 10px; font-size: 12px; background: linear-gradient(135deg, var(--accent-primary), #ec4899); border: none;">Save</button>
-          <button type="button" class="btn btn-xs btn-secondary dismiss-captured-btn" style="padding: 4px 10px; font-size: 12px;">Dismiss</button>
-        </div>
-      `;
+        `;
 
-      banner.querySelector('.review-captured-btn').addEventListener('click', async () => {
-        const confirmedData = await showAutoSaveModal({ item: first });
-        if (!confirmedData) {
-          showToast('Save cancelled — not saved to vault', 'info');
-          return;
-        }
+        banner.querySelector('.review-captured-btn').addEventListener('click', async () => {
+          const confirmedData = await showAutoSaveModal({ item: first });
+          if (!confirmedData) {
+            showToast('Save cancelled — not saved to vault', 'info');
+            return;
+          }
 
-        try {
-          await autoSaveCredential({
-            packageId: confirmedData.packageId,
-            url: confirmedData.domain ? `https://${confirmedData.domain}` : '',
-            username: confirmedData.username,
-            password: confirmedData.password,
-            title: confirmedData.title,
-            category: confirmedData.category,
-          });
-          await resolveNativeAutoSave(first.id, 'confirmed');
-          showToast(`Saved ${confirmedData.username} to vault!`, 'success');
-          renderDashboard(containerEl, navigate);
-        } catch (err) {
-          showToast(err.message || 'Failed to save credential', 'error');
-        }
-      });
+          try {
+            await autoSaveCredential({
+              packageId: confirmedData.packageId,
+              url: confirmedData.domain ? `https://${confirmedData.domain}` : '',
+              username: confirmedData.username,
+              password: confirmedData.password,
+              title: confirmedData.title,
+              category: confirmedData.category,
+            });
+            await resolveNativeAutoSave(first.id, 'confirmed');
+            showToast(`Saved ${confirmedData.username} to vault!`, 'success');
+            renderDashboard(containerEl, navigate);
+          } catch (err) {
+            showToast(err.message || 'Failed to save credential', 'error');
+          }
+        });
 
-      banner.querySelector('.dismiss-captured-btn').addEventListener('click', async () => {
-        await resolveNativeAutoSave(first.id, 'dismissed');
-        showToast('Dismissed captured login', 'info');
-        banner.remove();
-      });
+        banner.querySelector('.dismiss-captured-btn').addEventListener('click', async () => {
+          await resolveNativeAutoSave(first.id, 'dismissed');
+          showToast('Dismissed captured login', 'info');
+          banner.remove();
+        });
 
-      content.insertBefore(banner, searchBox);
+        content.insertBefore(banner, content.firstChild);
+      }
+    }).catch(() => {});
+  };
+
+  checkAndRenderPendingAutoSaves();
+
+  if (typeof document !== 'undefined') {
+    if (activeDashboardVisHandler) {
+      document.removeEventListener('visibilitychange', activeDashboardVisHandler);
     }
-  }).catch(() => {});
+    activeDashboardVisHandler = () => {
+      if (document.visibilityState === 'visible') {
+        checkAndRenderPendingAutoSaves();
+      }
+    };
+    document.addEventListener('visibilitychange', activeDashboardVisHandler);
+  }
 
   // 2.1 Mobile Search Bar
   const searchBox = createSearchBar({
@@ -320,8 +344,10 @@ export async function renderDashboard(containerEl, navigate) {
     const displayItems = filtered.slice(0, 5);
     countBadge.textContent = String(filtered.length);
 
+    const currentStats = getIndexStats();
+
     if (filtered.length === 0) {
-      if (stats.totalCount === 0) {
+      if (currentStats.totalCount === 0) {
         recentListEl.innerHTML = `
           <div class="empty-state-card" style="text-align: center; padding: var(--space-8) var(--space-4); background: var(--bg-elevated); border: 1px dashed var(--border-default); border-radius: var(--radius-lg); margin-bottom: var(--space-3);">
             <p style="font-size: var(--font-sm); color: var(--text-secondary); margin-bottom: var(--space-3);">
@@ -345,6 +371,75 @@ export async function renderDashboard(containerEl, navigate) {
       return;
     }
 
+    const corruptedCount = filtered.filter((i) => i.isCorrupted).length;
+    if (corruptedCount > 0) {
+      const recoveryBanner = document.createElement('div');
+      recoveryBanner.className = 'card';
+      recoveryBanner.style.cssText = 'background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 12px; padding: 12px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;';
+      recoveryBanner.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+          <span style="color: #ef4444; font-size: 18px; flex-shrink: 0;">⚠️</span>
+          <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.4; min-width: 0;">
+            <strong style="color: #ef4444; display: block;">${corruptedCount} ${corruptedCount === 1 ? 'Entry Requires Re-wrapping' : 'Entries Require Re-wrapping'}</strong>
+            Mapped to previous key or corrupted.
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+          <button type="button" class="btn btn-secondary trigger-recover-btn" style="height: 32px; font-size: 11px; font-weight: 600; padding: 0 10px; border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+            Recover
+          </button>
+          <button type="button" class="btn btn-secondary trigger-purge-corrupted-btn" style="height: 32px; font-size: 11px; font-weight: 600; padding: 0 10px; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); color: #ef4444;">
+            Delete
+          </button>
+        </div>
+      `;
+      recoveryBanner.querySelector('.trigger-recover-btn').addEventListener('click', async () => {
+        const { healAndVerifyAllEntries, getActiveVEK } = await import('../services/vault.js');
+        const vek = getActiveVEK();
+        const initialRes = await healAndVerifyAllEntries(vek);
+        if (initialRes.healed > 0) {
+          showToast(`Successfully recovered ${initialRes.healed} entries!`, 'success');
+          updateRecentEntriesList();
+          return;
+        }
+
+        const { showPasswordPromptModal } = await import('../components/modal.js');
+        const prevPw = await showPasswordPromptModal({
+          title: 'Recover Vault Entries',
+          message: 'Enter your previous Master Password to decrypt and re-wrap entries into your active vault:',
+          placeholder: 'Previous Master Password',
+          confirmText: 'Recover Entries',
+        });
+        if (prevPw) {
+          const res = await healAndVerifyAllEntries(vek, null, prevPw);
+          if (res.healed > 0) {
+            showToast(`Successfully recovered ${res.healed} entries!`, 'success');
+            updateRecentEntriesList();
+          } else {
+            showToast('Could not decrypt entries with this password', 'error');
+          }
+        }
+      });
+      recoveryBanner.querySelector('.trigger-purge-corrupted-btn').addEventListener('click', async () => {
+        const { showConfirmModal } = await import('../components/modal.js');
+        const confirm = await showConfirmModal({
+          title: 'Permanently Delete Corrupted Entries?',
+          message: `Are you sure you want to permanently delete the ${corruptedCount} unreadable corrupted entry/entries? They cannot be decrypted with your active master password and will be removed from this device and the cloud.`,
+          confirmText: 'Permanently Delete',
+          cancelText: 'Cancel',
+          isDanger: true,
+        });
+
+        if (confirm) {
+          const { purgeAllCorruptedEntries } = await import('../services/vault.js');
+          const purged = await purgeAllCorruptedEntries();
+          showToast(`Permanently deleted ${purged} corrupted entry/entries`, 'success');
+          updateRecentEntriesList();
+        }
+      });
+      recentListEl.appendChild(recoveryBanner);
+    }
+
     for (const item of displayItems) {
       const card = createEntryCard(
         item,
@@ -358,6 +453,22 @@ export async function renderDashboard(containerEl, navigate) {
   }
 
   updateRecentEntriesList();
+
+  // Automatic background heal check on dashboard load
+  setTimeout(async () => {
+    const corrupted = queryIndex('').filter((i) => i.isCorrupted);
+    if (corrupted.length > 0) {
+      const { healAndVerifyAllEntries, getActiveVEK } = await import('../services/vault.js');
+      const vek = getActiveVEK();
+      if (vek) {
+        const res = await healAndVerifyAllEntries(vek);
+        if (res.healed > 0) {
+          showToast(`Automatically restored ${res.healed} entries!`, 'success');
+          updateRecentEntriesList();
+        }
+      }
+    }
+  }, 200);
 
   // 2.6 Watchtower Health Banner
   const healthBanner = document.createElement('div');
@@ -398,6 +509,29 @@ export async function renderDashboard(containerEl, navigate) {
   screen.appendChild(fab);
 
   containerEl.appendChild(screen);
+
+  const handleVaultUpdated = () => {
+    if (screen.isConnected) {
+      updateRecentEntriesList();
+      const refreshedStats = getIndexStats();
+      const totalEl = content.querySelector('.stat-card:nth-child(1) .stat-card-value');
+      const loginsEl = content.querySelector('.stat-card:nth-child(2) .stat-card-value');
+      const favsEl = content.querySelector('.stat-card:nth-child(3) .stat-card-value');
+      if (totalEl) totalEl.textContent = String(refreshedStats.totalCount);
+      if (loginsEl) loginsEl.textContent = String(refreshedStats.loginCount);
+      if (favsEl) favsEl.textContent = String(refreshedStats.favoriteCount);
+
+      const watchtowerDesc = content.querySelector('.watchtower-desc');
+      if (watchtowerDesc) {
+        watchtowerDesc.textContent = refreshedStats.totalCount > 0 
+          ? `${refreshedStats.totalCount} stored credential${refreshedStats.totalCount === 1 ? '' : 's'} secured with PBKDF2 & AES-GCM.` 
+          : `All items secured locally with zero-knowledge AES-256-GCM.`;
+      }
+    } else {
+      window.removeEventListener('vaultguard:vault-updated', handleVaultUpdated);
+    }
+  };
+  window.addEventListener('vaultguard:vault-updated', handleVaultUpdated);
 }
 
 /**

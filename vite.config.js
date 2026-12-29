@@ -7,6 +7,10 @@ export default defineConfig({
     outDir: 'dist',
     target: 'es2022',
     sourcemap: false,
+    rollupOptions: {},
+  },
+  optimizeDeps: {
+    exclude: ['@revenuecat/purchases-capacitor'],
   },
   server: {
     host: true,

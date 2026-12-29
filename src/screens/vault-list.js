@@ -14,6 +14,9 @@ import { getEntryById } from '../db/database.js';
 import { getCategories, createCustomCategory } from '../services/category.js';
 import { showCategoryModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
+import { createSyncIndicator } from '../components/sync-indicator.js';
+import { canAccessFeature, FEATURES } from '../services/subscription.js';
+import { showPaywallModal } from '../components/paywall-modal.js';
 
 /**
  * Renders the Vault List Screen.
@@ -47,10 +50,11 @@ export async function renderVaultList(containerEl, navigate, params = {}) {
   const header = document.createElement('header');
   header.className = 'app-header';
   header.innerHTML = `
-    <div class="header-title">
+    <div class="header-title" style="display: flex; align-items: center; gap: var(--space-2, 8px);">
       <span>Vault Entries</span>
+      <div id="vault-list-sync-indicator"></div>
     </div>
-    <div style="display: flex; gap: var(--space-1);">
+    <div style="display: flex; gap: var(--space-1); align-items: center;">
       <button type="button" class="btn-icon add-header-btn" title="Add item">
         ${getIcon('plus', { size: 20 })}
       </button>
@@ -59,6 +63,13 @@ export async function renderVaultList(containerEl, navigate, params = {}) {
       </button>
     </div>
   `;
+
+  const syncPill = createSyncIndicator({
+    showLabel: false,
+    onNavigateCloud: () => navigate('cloud-settings'),
+  });
+  header.querySelector('#vault-list-sync-indicator').appendChild(syncPill);
+
   screen.appendChild(header);
 
   header.querySelector('.add-header-btn').addEventListener('click', () => {
@@ -182,6 +193,18 @@ export async function renderVaultList(containerEl, navigate, params = {}) {
       <span>+ Category</span>
     `;
     addCatChip.addEventListener('click', async () => {
+      if (!canAccessFeature(FEATURES.CUSTOM_CATEGORIES)) {
+        showPaywallModal({
+          feature: FEATURES.CUSTOM_CATEGORIES,
+          reason: 'Creating custom categories is a VaultGuard Pro feature.',
+          onUpgraded: async () => {
+            categories = await getCategories(true);
+            renderCategoryChips();
+          }
+        });
+        return;
+      }
+
       const modalResult = await showCategoryModal();
       if (modalResult) {
         try {
@@ -237,6 +260,76 @@ export async function renderVaultList(containerEl, navigate, params = {}) {
       return;
     }
 
+    // Recovery Banner for entries mapped to old master key
+    const corruptedCount = items.filter((i) => i.isCorrupted).length;
+    if (corruptedCount > 0) {
+      const banner = document.createElement('div');
+      banner.className = 'card';
+      banner.style.cssText = 'background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 12px; padding: 12px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;';
+      banner.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+          <span style="color: #ef4444; font-size: 18px; flex-shrink: 0;">⚠️</span>
+          <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.4; min-width: 0;">
+            <strong style="color: #ef4444; display: block;">${corruptedCount} ${corruptedCount === 1 ? 'Entry Requires Re-wrapping' : 'Entries Require Re-wrapping'}</strong>
+            Mapped to previous key or corrupted.
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+          <button type="button" class="btn btn-secondary trigger-recover-list-btn" style="height: 32px; font-size: 11px; font-weight: 600; padding: 0 10px; border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+            Recover
+          </button>
+          <button type="button" class="btn btn-secondary trigger-purge-corrupted-list-btn" style="height: 32px; font-size: 11px; font-weight: 600; padding: 0 10px; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); color: #ef4444;">
+            Delete
+          </button>
+        </div>
+      `;
+      banner.querySelector('.trigger-recover-list-btn').addEventListener('click', async () => {
+        const { healAndVerifyAllEntries, getActiveVEK } = await import('../services/vault.js');
+        const vek = getActiveVEK();
+        const initialRes = await healAndVerifyAllEntries(vek);
+        if (initialRes.healed > 0) {
+          showToast(`Successfully recovered ${initialRes.healed} entries!`, 'success');
+          refreshList();
+          return;
+        }
+
+        const { showPasswordPromptModal } = await import('../components/modal.js');
+        const prevPw = await showPasswordPromptModal({
+          title: 'Recover Vault Entries',
+          message: 'Enter your previous Master Password to decrypt and re-wrap entries into your active vault:',
+          placeholder: 'Previous Master Password',
+          confirmText: 'Recover Entries',
+        });
+        if (prevPw) {
+          const res = await healAndVerifyAllEntries(vek, null, prevPw);
+          if (res.healed > 0) {
+            showToast(`Successfully recovered ${res.healed} entries!`, 'success');
+            refreshList();
+          } else {
+            showToast('Could not decrypt entries with this password', 'error');
+          }
+        }
+      });
+      banner.querySelector('.trigger-purge-corrupted-list-btn').addEventListener('click', async () => {
+        const { showConfirmModal } = await import('../components/modal.js');
+        const confirm = await showConfirmModal({
+          title: 'Permanently Delete Corrupted Entries?',
+          message: `Are you sure you want to permanently delete the ${corruptedCount} unreadable corrupted entry/entries? They cannot be decrypted with your active master password and will be removed from this device and the cloud.`,
+          confirmText: 'Permanently Delete',
+          cancelText: 'Cancel',
+          isDanger: true,
+        });
+
+        if (confirm) {
+          const { purgeAllCorruptedEntries } = await import('../services/vault.js');
+          const purged = await purgeAllCorruptedEntries();
+          showToast(`Permanently deleted ${purged} corrupted entry/entries`, 'success');
+          refreshList();
+        }
+      });
+      listContainer.appendChild(banner);
+    }
+
     // Render entries
     items.forEach((item, index) => {
       const card = createEntryCard(
@@ -253,6 +346,15 @@ export async function renderVaultList(containerEl, navigate, params = {}) {
   }
 
   refreshList();
+
+  const handleVaultUpdated = () => {
+    if (screen.isConnected) {
+      refreshList();
+    } else {
+      window.removeEventListener('vaultguard:vault-updated', handleVaultUpdated);
+    }
+  };
+  window.addEventListener('vaultguard:vault-updated', handleVaultUpdated);
 }
 
 async function handleQuickCopy(item) {

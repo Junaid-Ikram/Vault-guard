@@ -44,6 +44,7 @@ import {
 } from '../src/crypto/encryption.js';
 
 import { generatePassword, calculatePasswordStrength } from '../src/crypto/password-generator.js';
+import { formatFirebaseAuthError } from '../src/services/cloud-auth.js';
 
 let passed = 0;
 let failed = 0;
@@ -195,6 +196,22 @@ async function runTests() {
     cipherTamperFailed = true;
   }
   assert(cipherTamperFailed, 'Tampering with ciphertext causes GCM authentication failure');
+
+  // Base64 string input decryption test (simulating Firestore downloaded remote docs)
+  const b64Ciphertext = arrayBufferToBase64(encrypted1.ciphertext);
+  const b64Iv = arrayBufferToBase64(encrypted1.iv);
+  const decryptedFromBase64 = await decryptEntry(b64Ciphertext, b64Iv, unlocked.vek, entryId, entryType);
+  assert(decryptedFromBase64.username === 'octocat', 'decryptEntry successfully decrypts Base64 string ciphertext & IV from cloud sync');
+
+  // Omitted entryType candidate probe test
+  const decryptedAutoProbe = await decryptEntry(b64Ciphertext, b64Iv, unlocked.vek, entryId);
+  assert(decryptedAutoProbe.username === 'octocat' && decryptedAutoProbe.type === 'login', 'decryptEntry auto-probes candidate types when entryType is omitted');
+
+  // Friendly Firebase Auth Error Formatting test
+  assert(formatFirebaseAuthError({ code: 'auth/invalid-credential' }).includes('Invalid email address or cloud password'), 'formatFirebaseAuthError handles invalid-credential');
+  assert(formatFirebaseAuthError({ code: 'auth/wrong-password' }).includes('Invalid email address or cloud password'), 'formatFirebaseAuthError handles wrong-password');
+  assert(formatFirebaseAuthError({ code: 'auth/user-not-found' }).includes('No cloud account found'), 'formatFirebaseAuthError handles user-not-found');
+  assert(formatFirebaseAuthError({ message: 'Firebase: Error (auth/invalid-credential).' }).includes('Invalid email address or cloud password'), 'formatFirebaseAuthError parses raw Firebase error string');
 
   // ── Test 5: Password Generator ──
   console.log('\n--- 5. Testing Password Generator & Strength Meter ---');

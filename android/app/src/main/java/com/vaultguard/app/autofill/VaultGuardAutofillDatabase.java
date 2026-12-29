@@ -120,44 +120,89 @@ public class VaultGuardAutofillDatabase extends SQLiteOpenHelper {
         cv.put(COL_USERNAME, username != null ? username : "");
         
         String encPass = VaultGuardKeystore.encrypt(plaintextPassword != null ? plaintextPassword : "");
+        if (encPass == null) {
+            android.util.Log.e("VaultGuardAutofill", "upsertCredential aborted: Keystore encryption returned null");
+            return;
+        }
         cv.put(COL_ENC_PASSWORD, encPass);
         cv.put(COL_PACKAGE_ID, packageId != null ? packageId.trim().toLowerCase() : "");
-        cv.put(COL_DOMAIN, domain != null ? domain.trim().toLowerCase() : "");
+        cv.put(COL_DOMAIN, cleanDomain(domain));
         cv.put(COL_APP_NAME, appName != null ? appName.trim() : "");
         cv.put(COL_UPDATED_AT, System.currentTimeMillis());
 
         db.insertWithOnConflict(TABLE_CREDENTIALS, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    private static boolean isTwoPartTld(String secondLast, String last) {
+        if (secondLast == null || last == null || last.length() != 2) return false;
+        return secondLast.equals("co") || secondLast.equals("com") || secondLast.equals("org") ||
+               secondLast.equals("net") || secondLast.equals("gov") || secondLast.equals("edu") ||
+               secondLast.equals("ac");
+    }
+
+    public static String cleanDomain(String urlOrDomain) {
+        if (urlOrDomain == null || urlOrDomain.trim().isEmpty()) return "";
+        String s = urlOrDomain.trim().toLowerCase();
+        if (s.startsWith("https://")) s = s.substring(8);
+        if (s.startsWith("http://")) s = s.substring(7);
+        if (s.startsWith("www.")) s = s.substring(4);
+        if (s.startsWith("m.")) s = s.substring(2);
+        int slashIdx = s.indexOf('/');
+        if (slashIdx >= 0) s = s.substring(0, slashIdx);
+        int colonIdx = s.indexOf(':');
+        if (colonIdx >= 0) s = s.substring(0, colonIdx);
+        return s;
+    }
+
+    public static String extractRootDomain(String urlOrDomain) {
+        String clean = cleanDomain(urlOrDomain);
+        if (clean.isEmpty()) return "";
+        String[] parts = clean.split("\\.");
+        if (parts.length >= 3 && isTwoPartTld(parts[parts.length - 2], parts[parts.length - 1])) {
+            return parts[parts.length - 3] + "." + parts[parts.length - 2] + "." + parts[parts.length - 1];
+        }
+        if (parts.length >= 2) {
+            return parts[parts.length - 2] + "." + parts[parts.length - 1];
+        }
+        return clean;
+    }
+
+    private static String extractDomainCore(String domain) {
+        String root = extractRootDomain(domain);
+        if (root.isEmpty()) return "";
+        int dotIdx = root.indexOf('.');
+        return dotIdx > 0 ? root.substring(0, dotIdx) : "";
+    }
+
+    private static boolean packageHasSegment(String pkg, String token) {
+        if (pkg == null || token == null || token.length() < 3) return false;
+        for (String seg : pkg.split("\\.")) {
+            if (seg.equals(token) || (seg.length() >= 4 && token.length() >= 4 && (seg.contains(token) || token.contains(seg)))) {
+                if (!seg.equals("com") && !seg.equals("org") && !seg.equals("net") &&
+                    !seg.equals("android") && !seg.equals("app") && !seg.equals("mobile")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
-     * Finds credentials strictly matching the target package or domain.
-     * Enforces app isolation (credentials for app A are not returned for app B).
+     * Finds credentials matching the target package or domain with smart aliasing and app isolation.
      */
     public synchronized List<CredentialRecord> getCredentialsForApp(String targetPackage, String targetDomain) {
         List<CredentialRecord> results = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
         String normalizedPkg = targetPackage != null ? targetPackage.trim().toLowerCase() : "";
-        String normalizedDom = targetDomain != null ? targetDomain.trim().toLowerCase() : "";
+        String cleanTargetDom = cleanDomain(targetDomain);
+        String targetRootDom = extractRootDomain(targetDomain);
 
-        // Query by package ID or domain
-        String selection;
-        String[] selectionArgs;
-
-        if (!normalizedPkg.isEmpty() && !normalizedDom.isEmpty()) {
-            selection = COL_PACKAGE_ID + " = ? OR (" + COL_DOMAIN + " = ? AND " + COL_DOMAIN + " != '')";
-            selectionArgs = new String[]{normalizedPkg, normalizedDom};
-        } else if (!normalizedPkg.isEmpty()) {
-            selection = COL_PACKAGE_ID + " = ?";
-            selectionArgs = new String[]{normalizedPkg};
-        } else if (!normalizedDom.isEmpty()) {
-            selection = COL_DOMAIN + " = ?";
-            selectionArgs = new String[]{normalizedDom};
-        } else {
+        if (normalizedPkg.isEmpty() && cleanTargetDom.isEmpty()) {
             return results;
         }
 
-        Cursor cursor = db.query(TABLE_CREDENTIALS, null, selection, selectionArgs, null, null, COL_UPDATED_AT + " DESC");
+        Cursor cursor = db.query(TABLE_CREDENTIALS, null, null, null, null, null, COL_UPDATED_AT + " DESC");
         try {
             while (cursor != null && cursor.moveToNext()) {
                 CredentialRecord rec = new CredentialRecord();
@@ -170,13 +215,99 @@ public class VaultGuardAutofillDatabase extends SQLiteOpenHelper {
                 rec.domain = cursor.getString(cursor.getColumnIndexOrThrow(COL_DOMAIN));
                 rec.appName = cursor.getString(cursor.getColumnIndexOrThrow(COL_APP_NAME));
                 rec.updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_UPDATED_AT));
-                results.add(rec);
+
+                if (isCredentialMatch(rec, normalizedPkg, cleanTargetDom, targetRootDom)) {
+                    results.add(rec);
+                }
             }
         } finally {
             if (cursor != null) cursor.close();
         }
 
+        android.util.Log.i("VaultGuardAutofill", "getCredentialsForApp: targetPkg=" + normalizedPkg +
+                ", targetDom=" + cleanTargetDom + " -> found " + results.size() + " matches");
+
         return results;
+    }
+
+    private boolean isCredentialMatch(CredentialRecord rec, String targetPkg, String cleanTargetDom, String targetRootDom) {
+        String recPkg = rec.packageId != null ? rec.packageId.trim().toLowerCase() : "";
+        String cleanRecDom = cleanDomain(rec.domain);
+        String recRootDom = extractRootDomain(rec.domain);
+        String recTitle = rec.title != null ? rec.title.trim().toLowerCase() : "";
+
+        // 1. Direct package match
+        if (!targetPkg.isEmpty() && !recPkg.isEmpty() && targetPkg.equals(recPkg)) {
+            return true;
+        }
+
+        // 2. Google Family Matching (com.google.android.gms, com.google.android.gm, google.com, mail.google.com, accounts.google.com)
+        boolean isTargetGoogle = targetPkg.equals("com.google.android.gms") ||
+                                 targetPkg.equals("com.google.android.gm") ||
+                                 targetPkg.equals("com.google.android.googlequicksearchbox") ||
+                                 cleanTargetDom.contains("google.com") ||
+                                 cleanTargetDom.contains("gmail.com");
+        if (isTargetGoogle) {
+            boolean isRecGoogle = recPkg.equals("com.google.android.gm") ||
+                                  recPkg.equals("com.google.android.gms") ||
+                                  cleanRecDom.contains("google.com") ||
+                                  cleanRecDom.contains("gmail.com") ||
+                                  recTitle.contains("gmail") ||
+                                  recTitle.contains("google");
+            if (isRecGoogle) return true;
+        }
+
+        // 3. Meta / Facebook Family Matching (com.facebook.katana, com.facebook.lite, com.facebook.orca, facebook.com)
+        boolean isTargetFacebook = targetPkg.startsWith("com.facebook.") ||
+                                   cleanTargetDom.contains("facebook.com") ||
+                                   cleanTargetDom.contains("messenger.com");
+        if (isTargetFacebook) {
+            boolean isRecFacebook = recPkg.startsWith("com.facebook.") ||
+                                    cleanRecDom.contains("facebook.com") ||
+                                    cleanRecDom.contains("messenger.com") ||
+                                    recTitle.contains("facebook") ||
+                                    recTitle.contains("meta");
+            if (isRecFacebook) return true;
+        }
+
+        // 3b. X / Twitter Aliasing (com.twitter.android <-> x.com / twitter.com)
+        boolean isTargetTwitter = targetPkg.equals("com.twitter.android") ||
+                                  targetRootDom.equals("x.com") ||
+                                  targetRootDom.equals("twitter.com");
+        if (isTargetTwitter) {
+            boolean isRecTwitter = recPkg.equals("com.twitter.android") ||
+                                   recRootDom.equals("x.com") ||
+                                   recRootDom.equals("twitter.com");
+            if (isRecTwitter) return true;
+        }
+
+        // 4. Exact domain match
+        if (!cleanTargetDom.isEmpty() && !cleanRecDom.isEmpty() && cleanTargetDom.equals(cleanRecDom)) {
+            return true;
+        }
+
+        // 5. Subdomain / Root domain match
+        if (!targetRootDom.isEmpty() && !recRootDom.isEmpty() && targetRootDom.equals(recRootDom)) {
+            return true;
+        }
+
+        // 6. Cross-match: Target package segment matches stored domain core (min 3 chars, avoids short TLD/single-char collisions)
+        if (!targetPkg.isEmpty() && !cleanRecDom.isEmpty()) {
+            String domainCore = extractDomainCore(cleanRecDom);
+            if (packageHasSegment(targetPkg, domainCore)) {
+                return true;
+            }
+        }
+
+        // 7. Cross-match: Stored package segment matches target domain core
+        if (!cleanTargetDom.isEmpty() && !recPkg.isEmpty()) {
+            String domainCore = extractDomainCore(cleanTargetDom);
+            if (packageHasSegment(recPkg, domainCore)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public synchronized CredentialRecord getCredentialById(String id) {
@@ -217,7 +348,7 @@ public class VaultGuardAutofillDatabase extends SQLiteOpenHelper {
                p.contains("biometric") || p.contains("setupwizard") || p.contains("provision") ||
                p.contains("packageinstaller") || p.contains("permissioncontroller") ||
                p.contains("authenticator2") || p.equals("android") || p.startsWith("android.") ||
-               p.startsWith("com.android.internal") || p.startsWith("com.google.android.gms") ||
+               p.startsWith("com.android.internal") ||
                p.equals("com.vaultguard.app");
     }
 
@@ -234,7 +365,7 @@ public class VaultGuardAutofillDatabase extends SQLiteOpenHelper {
         }
 
         SQLiteDatabase db = getWritableDatabase();
-        String normalizedDom = domain != null ? domain.trim().toLowerCase() : "";
+        String normalizedDom = cleanDomain(domain);
         String normalizedUser = username != null ? username.trim() : "";
 
         // Check if an identical pending autosave exists for this app/user
@@ -256,7 +387,11 @@ public class VaultGuardAutofillDatabase extends SQLiteOpenHelper {
         cv.put(COL_PENDING_PACKAGE, normalizedPkg);
         cv.put(COL_PENDING_DOMAIN, normalizedDom);
         cv.put(COL_PENDING_USERNAME, normalizedUser);
-        cv.put(COL_PENDING_ENC_PASSWORD, VaultGuardKeystore.encrypt(plaintextPassword != null ? plaintextPassword : ""));
+        String encPendingPass = VaultGuardKeystore.encrypt(plaintextPassword != null ? plaintextPassword : "");
+        if (encPendingPass == null) {
+            return null;
+        }
+        cv.put(COL_PENDING_ENC_PASSWORD, encPendingPass);
         cv.put(COL_PENDING_CREATED_AT, System.currentTimeMillis());
         cv.put(COL_PENDING_STATUS, "pending");
 

@@ -13,7 +13,7 @@
 import { registerPlugin } from '@capacitor/core';
 import { queryIndex, updateIndexEntry } from './search.js';
 import { getActiveVEK, isVaultUnlocked } from './vault.js';
-import { getAllEntries, getEntryById, saveEntry } from '../db/database.js';
+import { getAllEntries, getEntryById, saveEntryAtomic } from '../db/database.js';
 import { encryptEntry, decryptEntry } from '../crypto/encryption.js';
 
 export const VaultGuardAutofill = registerPlugin('VaultGuardAutofill', {
@@ -32,6 +32,11 @@ export const VaultGuardAutofill = registerPlugin('VaultGuardAutofill', {
     requestDeviceAdmin: async () => ({ requested: true }),
     deactivateDeviceAdmin: async () => ({ success: true }),
     requestUninstall: async () => ({ success: true }),
+    getHardwareDeviceId: async () => ({ hardwareDeviceId: null, supported: false }),
+    getDeviceIdentityPublicKey: async () => ({ publicKey: null, supported: false }),
+    signDevicePayload: async () => ({ signature: null, supported: false }),
+    hasDeviceIdentityKey: async () => ({ exists: false, supported: false }),
+    deleteDeviceIdentityKey: async () => ({ success: true, supported: false }),
     addListener: () => ({ remove: () => {} }),
     removeAllListeners: () => {},
   }),
@@ -70,6 +75,7 @@ export const KNOWN_APP_PACKAGES = [
 
   // Email & Communication
   { packageId: 'com.google.android.gm', name: 'Gmail', domain: 'mail.google.com', icon: 'mail', defaultCategory: 'cat-email', keywords: ['gmail', 'google', 'gsuite'] },
+  { packageId: 'com.google.android.gms', name: 'Google Account', domain: 'accounts.google.com', icon: 'shield', defaultCategory: 'cat-email', keywords: ['google', 'gmail', 'google account'] },
   { packageId: 'ch.protonmail.android', name: 'ProtonMail', domain: 'proton.me', icon: 'mail', defaultCategory: 'cat-email', keywords: ['proton', 'protonmail'] },
   { packageId: 'com.microsoft.office.outlook', name: 'Outlook', domain: 'outlook.com', icon: 'mail', defaultCategory: 'cat-email', keywords: ['outlook', 'hotmail'] },
 
@@ -281,6 +287,39 @@ export function matchCredentialsForAutofill({ packageId = '', domain = '', url =
       isMatch = true;
     }
 
+    // 1b. Google Account & Sign-In Aliasing (com.google.android.gms <-> Gmail com.google.android.gm / google.com)
+    const isReqGoogle = reqPkg === 'com.google.android.gms' || reqPkg === 'com.google.android.gm' || reqDomain.includes('google.com') || reqDomain.includes('gmail.com');
+    if (!isMatch && isReqGoogle) {
+      const isItemGoogle = itemPkg === 'com.google.android.gm' || itemPkg === 'com.google.android.gms' ||
+                           itemDomain.includes('google.com') || itemDomain.includes('gmail.com') ||
+                           cleanItemTitle.includes('gmail') || cleanItemTitle.includes('google');
+      if (isItemGoogle) {
+        isMatch = true;
+      }
+    }
+
+    // 1c. Meta / Facebook Family Aliasing
+    const isReqFacebook = reqPkg.startsWith('com.facebook.') || reqDomain.includes('facebook.com') || reqDomain.includes('messenger.com');
+    if (!isMatch && isReqFacebook) {
+      const isItemFacebook = itemPkg.startsWith('com.facebook.') ||
+                             itemDomain.includes('facebook.com') || itemDomain.includes('messenger.com') ||
+                             cleanItemTitle.includes('facebook') || cleanItemTitle.includes('meta');
+      if (isItemFacebook) {
+        isMatch = true;
+      }
+    }
+
+    // 1d. X / Twitter Family Aliasing (com.twitter.android <-> x.com / twitter.com)
+    const isReqTwitter = reqPkg === 'com.twitter.android' || reqDomain === 'x.com' || reqDomain.endsWith('.x.com') || reqDomain === 'twitter.com' || reqDomain.endsWith('.twitter.com');
+    if (!isMatch && isReqTwitter) {
+      const isItemTwitter = itemPkg === 'com.twitter.android' ||
+                            itemDomain === 'x.com' || itemDomain.endsWith('.x.com') ||
+                            itemDomain === 'twitter.com' || itemDomain.endsWith('.twitter.com');
+      if (isItemTwitter) {
+        isMatch = true;
+      }
+    }
+
     // 2. Digital Asset Links package-to-domain association match
     if (!isMatch && reqPkg && associatedDomain && itemDomain) {
       if (itemDomain === associatedDomain || itemDomain.endsWith('.' + associatedDomain)) {
@@ -476,8 +515,17 @@ export async function autoSaveCredential({
     updatedAt: Date.now(),
   };
 
-  await saveEntry(record);
+  await saveEntryAtomic(record, { operation: isUpdate ? 'update' : 'create' });
   updateIndexEntry(entryId, 'login', targetCategory, false, payload);
+
+  // Trigger background cloud push if cloud sync is active
+  import('./sync-engine.js')
+    .then((se) => {
+      if (typeof se.drainSyncQueue === 'function') {
+        se.drainSyncQueue().catch(() => {});
+      }
+    })
+    .catch(() => {});
 
   // Synchronize with native Keystore-backed AutoFill database
   try {
@@ -545,13 +593,24 @@ export async function syncAllVaultCredentialsToNative(vek = null) {
       try {
         const decrypted = await decryptEntry(rec.ciphertext, rec.iv, activeVek, rec.id, rec.type);
         if (decrypted && (decrypted.username || decrypted.title)) {
+          let cleanDom = '';
+          const rawUrl = decrypted.url || '';
+          if (rawUrl) {
+            try {
+              const u = rawUrl.startsWith('http') ? new URL(rawUrl) : new URL('https://' + rawUrl);
+              cleanDom = u.hostname.replace(/^www\./, '');
+            } catch (e) {
+              cleanDom = rawUrl.replace(/https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].split(':')[0];
+            }
+          }
+
           credentialsToSync.push({
             id: rec.id,
             title: decrypted.title || '',
             username: decrypted.username || '',
             password: decrypted.password || '',
             packageId: decrypted.androidPackage || rec.androidPackage || '',
-            domain: decrypted.url || '',
+            domain: cleanDom,
             appName: decrypted.title || '',
           });
         }

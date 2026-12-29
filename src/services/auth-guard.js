@@ -276,15 +276,45 @@ export async function resetFailedAttempts() {
  * Performs complete destructive reset of all local vault data, keys, and native AutoFill storage.
  */
 export async function executeDestructiveVaultReset() {
-  // 1. Wipe IndexedDB database
-  await wipeAllVaultData();
-
-  // 2. Clear localStorage hints
+  // 1. Sever any active Firebase cloud authentication session & stop sync
   try {
-    localStorage.removeItem('vaultguard_lockout_hint');
+    const { clearPersistedCloudAuthSession } = await import('./cloud-auth.js');
+    await clearPersistedCloudAuthSession().catch(() => {});
   } catch (_) {}
 
-  // 3. Clear native Android AutoFill database via plugin if available
+  try {
+    const { stopRemoteSyncListener } = await import('./sync-engine.js');
+    stopRemoteSyncListener();
+  } catch (_) {}
+
+  // 2. Lock memory state and clear in-memory search index
+  try {
+    const { lockVault } = await import('./vault.js');
+    lockVault();
+  } catch (_) {}
+
+  try {
+    const { destroySearchIndex } = await import('./search.js');
+    destroySearchIndex();
+  } catch (_) {}
+
+  // 3. Rotate device identity to ensure a fresh, unrevoked hardware ID
+  try {
+    const { rotateDeviceId } = await import('../crypto/device-identity.js');
+    rotateDeviceId();
+  } catch (_) {}
+
+  // 4. Wipe local IndexedDB database (only deletes local data; never deletes cloud entries)
+  await wipeAllVaultData();
+
+  // 5. Clear localStorage hints
+  try {
+    localStorage.removeItem('vaultguard_lockout_hint');
+    localStorage.removeItem('vaultguard_tos_agreed');
+    localStorage.removeItem('vaultguard_tos_date');
+  } catch (_) {}
+
+  // 6. Clear native Android AutoFill database via plugin if available
   try {
     const { Plugins } = window.Capacitor || {};
     if (Plugins?.VaultGuardAutofill?.wipeAutofillData) {

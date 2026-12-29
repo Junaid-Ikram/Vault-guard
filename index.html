@@ -25,9 +25,9 @@
       })();
     </script>
 
-    <!-- CSP — Allows styles and Vite HMR in development -->
+    <!-- CSP — Enforces HTTPS/WSS in production while permitting localhost Vite HMR in dev -->
     <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' ws: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';" />
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none';" />
 
     <!-- Direct Stylesheet Links -->
     <link rel="stylesheet" href="/src/styles/splash.css" />
@@ -40,7 +40,7 @@
     <meta name="theme-color" content="#06060f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="VaultGuard" />
+    <meta name="apple-mobile-web-app-title" content="VaultGuard-Password Manager" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
 
     <!-- Favicon -->
@@ -48,7 +48,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
     <!-- SEO -->
-    <title>VaultGuard — Secure Password Manager</title>
+    <title>VaultGuard-Password Manager</title>
     <meta name="description" content="A zero-knowledge, offline-first password manager. Store passwords, cards, notes, and identities securely on your device." />
   </head>
   <body>

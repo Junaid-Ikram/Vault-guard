@@ -73,25 +73,24 @@ public class ClearClipboardActivity extends Activity {
         }
     }
 
+    private boolean hasCleared = false;
+
     private void doClear(String caller) {
+        if (hasCleared && isFinished) return;
         clearAttempts++;
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                // Create empty clip with IS_SENSITIVE so keyboards won't store it
-                ClipData emptyClip = ClipData.newPlainText("", "");
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    PersistableBundle extras = new PersistableBundle();
-                    extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
-                    extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
-                    emptyClip.getDescription().setExtras(extras);
-                }
-
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     cm.clearPrimaryClip();
+                    hasCleared = true;
+                    Log.d(TAG, "doClear SUCCESS via clearPrimaryClip from " + caller + " (attempt #" + clearAttempts + ")");
+                } else {
+                    ClipData emptyClip = ClipData.newPlainText("", "");
+                    cm.setPrimaryClip(emptyClip);
+                    hasCleared = true;
+                    Log.d(TAG, "doClear SUCCESS via setPrimaryClip legacy from " + caller + " (attempt #" + clearAttempts + ")");
                 }
-                cm.setPrimaryClip(emptyClip);
-                Log.d(TAG, "doClear SUCCESS from " + caller + " (attempt #" + clearAttempts + ")");
             }
         } catch (SecurityException se) {
             Log.w(TAG, "doClear DENIED from " + caller + " (attempt #" + clearAttempts + "): " + se.getMessage());

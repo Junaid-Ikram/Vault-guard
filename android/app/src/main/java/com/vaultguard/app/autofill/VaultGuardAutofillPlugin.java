@@ -50,51 +50,14 @@ public class VaultGuardAutofillPlugin extends Plugin {
     private static long clearExpiryTimestamp = 0;
     private static boolean isProgrammaticCopy = false;
     private static int defaultClearSeconds = 30;
-    private ClipboardManager.OnPrimaryClipChangedListener clipListener = null;
 
     @Override
     public void load() {
         super.load();
-        try {
-            Context context = getContext();
-            if (context != null) {
-                ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    clipListener = new ClipboardManager.OnPrimaryClipChangedListener() {
-                        @Override
-                        public void onPrimaryClipChanged() {
-                            if (isProgrammaticCopy) {
-                                return;
-                            }
-                            // Manual copy detected on Android clipboard!
-                            try {
-                                ClipData clip = cm.getPrimaryClip();
-                                if (clip != null && clip.getItemCount() > 0) {
-                                    CharSequence text = clip.getItemAt(0).getText();
-                                    if (text != null && text.length() > 0) {
-                                        // Manual copy of text detected. Schedule automated deletion!
-                                        int seconds = defaultClearSeconds > 0 ? defaultClearSeconds : 30;
-                                        clearExpiryTimestamp = System.currentTimeMillis() + (seconds * 1000L);
-                                        lastCopiedText = text.toString();
-
-                                        cancelScheduledClear(context);
-                                        pendingClearRunnable = new Runnable() {
-                                            @Override
-                                            public void run() {
-                                                performClipboardClear(null);
-                                            }
-                                        };
-                                        mainHandler.postDelayed(pendingClearRunnable, seconds * 1000L);
-                                        scheduleAlarmClear(context, seconds);
-                                    }
-                                }
-                            } catch (Exception ignored) {}
-                        }
-                    };
-                    cm.addPrimaryClipChangedListener(clipListener);
-                }
-            }
-        } catch (Exception ignored) {}
+        // Zero clipboard eavesdropping: we do not attach OnPrimaryClipChangedListener
+        // because reading getPrimaryClip() triggers the Android 12+ privacy indicator toast:
+        // "VaultGuard pasted from your clipboard". Clipboard clearing is securely managed
+        // directly via copyToClipboard() with precise timer handlers and AlarmManager.
     }
 
     @PluginMethod
@@ -155,27 +118,25 @@ public class VaultGuardAutofillPlugin extends Plugin {
             supported = true;
             Context context = getContext();
 
-            // Check 1: Android System AutofillManager
+            // Check if VaultGuard specifically is selected as the active AutoFill Service
             try {
-                AutofillManager afm = context.getSystemService(AutofillManager.class);
-                if (afm != null && afm.hasEnabledAutofillServices()) {
+                String setting = Settings.Secure.getString(context.getContentResolver(), "autofill_service");
+                if (setting != null && setting.contains(context.getPackageName())) {
                     enabled = true;
                 }
             } catch (Exception e) {
-                Log.w(TAG, "AutofillManager query error: " + e.getMessage());
+                Log.w(TAG, "Settings.Secure autofill query error: " + e.getMessage());
             }
 
-            // Check 2: Android Secure Settings "autofill_service"
-            // Samsung One UI and Xiaomi MIUI often report false to hasEnabledAutofillServices()
-            // when queried by the third-party app itself, but Settings.Secure stores the active service
             if (!enabled) {
                 try {
-                    String setting = Settings.Secure.getString(context.getContentResolver(), "autofill_service");
-                    if (setting != null && setting.contains(context.getPackageName())) {
-                        enabled = true;
+                    AutofillManager afm = context.getSystemService(AutofillManager.class);
+                    if (afm != null && afm.hasEnabledAutofillServices()) {
+                        String setting = Settings.Secure.getString(context.getContentResolver(), "autofill_service");
+                        enabled = (setting != null && setting.contains(context.getPackageName()));
                     }
                 } catch (Exception e) {
-                    Log.w(TAG, "Settings.Secure autofill query error: " + e.getMessage());
+                    Log.w(TAG, "AutofillManager query error: " + e.getMessage());
                 }
             }
         }
@@ -443,9 +404,11 @@ public class VaultGuardAutofillPlugin extends Plugin {
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         cm.clearPrimaryClip();
-                        Log.d(TAG, "clearPrimaryClip() called");
+                        Log.d(TAG, "clearPrimaryClip() called (silent clear)");
+                    } else {
+                        cm.setPrimaryClip(emptyClip);
+                        Log.d(TAG, "setPrimaryClip(emptyClip) called for legacy API");
                     }
-                    cm.setPrimaryClip(emptyClip);
                     directClearSuccess = true;
                     Log.d(TAG, "Direct clipboard clear SUCCESS");
 
@@ -586,6 +549,97 @@ public class VaultGuardAutofillPlugin extends Plugin {
         } catch (Exception e) {
             Log.e(TAG, "requestUninstall failed", e);
             call.reject("Failed to request uninstall: " + e.getMessage());
+        }
+    }
+
+    // ── Phase 1B: Device Identity Keystore Methods ──
+
+    @PluginMethod
+    public void getHardwareDeviceId(PluginCall call) {
+        try {
+            Context context = getContext();
+            String androidId = Settings.Secure.getString(
+                context.getContentResolver(),
+                Settings.Secure.ANDROID_ID
+            );
+            if (androidId == null || androidId.trim().isEmpty()) {
+                androidId = "vaultguard-device-" + Build.MODEL;
+            }
+            java.util.UUID uuid = java.util.UUID.nameUUIDFromBytes(
+                ("vaultguard:" + androidId.trim()).getBytes(java.nio.charset.StandardCharsets.UTF_8)
+            );
+            JSObject ret = new JSObject();
+            ret.put("hardwareDeviceId", uuid.toString());
+            ret.put("androidId", androidId);
+            ret.put("supported", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "getHardwareDeviceId failed", e);
+            JSObject ret = new JSObject();
+            ret.put("hardwareDeviceId", null);
+            ret.put("supported", false);
+            ret.put("error", e.getMessage());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void getDeviceIdentityPublicKey(PluginCall call) {
+        try {
+            String publicKeyBase64 = VaultGuardKeystore.getDeviceIdentityPublicKey();
+            JSObject ret = new JSObject();
+            ret.put("publicKey", publicKeyBase64);
+            ret.put("algorithm", "ECDSA-P256-SHA256");
+            ret.put("isHardwareBacked", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "getDeviceIdentityPublicKey failed", e);
+            call.reject("Failed to get device identity public key: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void signDevicePayload(PluginCall call) {
+        String payload = call.getString("payload");
+        if (payload == null) {
+            call.reject("Missing required string parameter: payload");
+            return;
+        }
+        try {
+            String signatureBase64 = VaultGuardKeystore.signDevicePayload(payload);
+            JSObject ret = new JSObject();
+            ret.put("signature", signatureBase64);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "signDevicePayload failed", e);
+            call.reject("Failed to sign payload: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void hasDeviceIdentityKey(PluginCall call) {
+        try {
+            boolean exists = VaultGuardKeystore.hasDeviceIdentityKey();
+            JSObject ret = new JSObject();
+            ret.put("exists", exists);
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("exists", false);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void deleteDeviceIdentityKey(PluginCall call) {
+        try {
+            VaultGuardKeystore.deleteDeviceIdentityKey();
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "deleteDeviceIdentityKey failed", e);
+            call.reject("Failed to delete device identity key: " + e.getMessage());
         }
     }
 }

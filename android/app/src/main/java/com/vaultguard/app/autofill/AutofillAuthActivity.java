@@ -283,8 +283,8 @@ public class AutofillAuthActivity extends FragmentActivity {
 
             biometricPrompt.authenticate(promptInfo);
         } catch (Exception e) {
-            // Fail-safe: if biometric prompt crashes or cannot be displayed, fill directly
-            fillAndFinish(cred, usernameId, passwordId);
+            setResult(RESULT_CANCELED);
+            finish();
         }
     }
 
@@ -298,7 +298,7 @@ public class AutofillAuthActivity extends FragmentActivity {
             raw = domain.trim();
         }
 
-        if (raw.isEmpty()) return "Facebook";
+        if (raw.isEmpty()) return "VaultGuard";
 
         String clean = raw.toLowerCase();
         if (clean.startsWith("https://")) clean = clean.substring(8);
@@ -308,10 +308,6 @@ public class AutofillAuthActivity extends FragmentActivity {
         if (slashIdx > 0) clean = clean.substring(0, slashIdx);
         int colonIdx = clean.indexOf(':');
         if (colonIdx > 0) clean = clean.substring(0, colonIdx);
-
-        if (clean.equals("facebook.com") || clean.equals("facebook")) {
-            return "Facebook";
-        }
 
         if (!clean.contains(".")) {
             return Character.toUpperCase(clean.charAt(0)) + clean.substring(1);
@@ -324,10 +320,7 @@ public class AutofillAuthActivity extends FragmentActivity {
         if (matches != null && !matches.isEmpty()) {
             for (VaultGuardAutofillDatabase.CredentialRecord c : matches) {
                 String formatted = formatDomain(c.domain, c.title, c.appName);
-                if (formatted.equalsIgnoreCase("Facebook")) {
-                    return "Facebook";
-                }
-                if (!formatted.isEmpty() && !formatted.contains(".")) {
+                if (!formatted.isEmpty() && !formatted.equals("VaultGuard") && !formatted.contains(".")) {
                     return formatted;
                 }
             }
@@ -357,7 +350,7 @@ public class AutofillAuthActivity extends FragmentActivity {
             }
         }
 
-        return "Facebook";
+        return "this app";
     }
 
     private void fillAndFinish(VaultGuardAutofillDatabase.CredentialRecord cred,
@@ -441,7 +434,7 @@ public class AutofillAuthActivity extends FragmentActivity {
             boolean isPassword = false;
             if (hints != null) {
                 for (String h : hints) {
-                    if (View.AUTOFILL_HINT_PASSWORD.equalsIgnoreCase(h)) {
+                    if (h != null && (View.AUTOFILL_HINT_PASSWORD.equalsIgnoreCase(h) || h.toLowerCase().contains("password"))) {
                         isPassword = true;
                         break;
                     }
