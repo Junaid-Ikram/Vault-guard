@@ -38,21 +38,21 @@ service cloud.firestore {
      * In client mode (when server claim has not yet been minted), allows verified vault owner.
      */
     function isTrustedDevice(vaultId) {
-      let deviceClaim = ('deviceId' in request.auth.token) ? request.auth.token.deviceId : null;
-      let deviceDocPath = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (deviceClaim != null ? deviceClaim : ''));
+      let deviceClaim = ('deviceId' in request.auth.token && request.auth.token.deviceId is string) ? request.auth.token.deviceId : '';
+      let deviceDocPath = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (deviceClaim != '' ? deviceClaim : 'none'));
       return isAuthenticated()
         && (
-          (deviceClaim != null && exists(deviceDocPath) && get(deviceDocPath).data.isRevoked == false && get(deviceDocPath).data.userId == request.auth.uid)
-          || (deviceClaim == null && isVaultOwner(vaultId))
+          (deviceClaim != '' && exists(deviceDocPath) && get(deviceDocPath).data.isRevoked == false && get(deviceDocPath).data.userId == request.auth.uid)
+          || (deviceClaim == '' && isVaultOwner(vaultId))
         );
     }
 
     function isNotRevokedWriter(vaultId) {
-      let writerId = (request.resource != null && 'lastModifiedDeviceId' in request.resource.data)
+      let writerId = (request.resource != null && 'lastModifiedDeviceId' in request.resource.data && request.resource.data.lastModifiedDeviceId is string)
         ? request.resource.data.lastModifiedDeviceId
-        : null;
-      let writerDoc = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (writerId != null ? writerId : ''));
-      return writerId == null || !exists(writerDoc) || get(writerDoc).data.isRevoked == false;
+        : '';
+      let writerDoc = /databases/$(database)/documents/vaults/$(vaultId)/devices/$(request.auth.uid + '_' + (writerId != '' ? writerId : 'none'));
+      return writerId == '' || !exists(writerDoc) || get(writerDoc).data.isRevoked == false;
     }
 
     /**
